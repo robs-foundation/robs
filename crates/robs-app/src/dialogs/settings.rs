@@ -33,6 +33,10 @@ use robs_core::{
 };
 use robs_media::ServiceRegistry;
 
+use crate::i18n::{
+    UiLanguage, active_language, set_active_language, set_preview_language_override, tr,
+    tr_hotkey_label, tr_target_label,
+};
 use crate::icons::{Icon, paint_icon};
 use crate::runtime::StudioRuntime;
 use crate::state::{SettingsTab, UiState};
@@ -136,7 +140,7 @@ const LANGUAGE_OPTIONS: &[(&str, &str)] = &[
     ("ja-JP", "Japanese (ja-JP)"),
     ("ko-KR", "Korean (ko-KR)"),
     ("pt-BR", "Portugues - Brasil (pt-BR)"),
-    ("zh-CN", "Chinese Simplified (zh-CN)"),
+    ("zh-CN", "简体中文 (zh-CN)"),
 ];
 
 /// Supported update release channels `(id, display_label)`.
@@ -419,23 +423,27 @@ fn render_settings_footer_buttons(
     ui: &mut egui::Ui,
     has_changes: bool,
 ) -> (SettingsFooterAction, egui::Response, egui::Response, egui::Response) {
+    let lang = active_language(ui.ctx());
     let mut action = SettingsFooterAction::default();
     let (apply_resp, cancel_resp, ok_resp) = ui
         .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             // In right-to-left layout, buttons added first appear rightmost,
             // producing visual left-to-right order: OK | Cancel | Apply.
-            let apply_resp = ui.add_enabled(has_changes, egui::Button::new("Apply"));
+            let apply_resp = ui.add_enabled(has_changes, egui::Button::new(tr(lang, "Apply")));
             if apply_resp.clicked() {
                 action.apply_clicked = true;
             }
-            let cancel_resp = ui.button("Cancel");
+            let cancel_resp = ui.button(tr(lang, "Cancel"));
             if cancel_resp.clicked() {
                 action.cancel_clicked = true;
             }
             let pal = active_palette(ui.ctx());
-            let ok_btn =
-                egui::Button::new(RichText::new("OK").color(pal.text_on_primary).strong())
-                    .fill(pal.primary);
+            let ok_btn = egui::Button::new(
+                RichText::new(tr(lang, "OK"))
+                    .color(pal.text_on_primary)
+                    .strong(),
+            )
+            .fill(pal.primary);
             let ok_resp = ui.add(ok_btn);
             if ok_resp.clicked() {
                 action.ok_clicked = true;
@@ -663,11 +671,12 @@ fn render_settings_sidebar_tab(
             egui::pos2(rect.min.x + 17.0, rect.center().y),
             Vec2::splat(16.0),
         );
+        let lang = active_language(ui.ctx());
         paint_icon(ui.painter(), icon_rect, settings_tab_icon(tab), icon_color);
         ui.painter().text(
             egui::pos2(rect.min.x + 32.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
-            tab.label(),
+            tr(lang, tab.label()),
             egui::TextStyle::Body.resolve(ui.style()),
             label_color,
         );
@@ -720,11 +729,12 @@ pub fn render_settings_dialog(
         draft.initialized = true;
     }
 
+    let lang = active_language(ctx);
     let has_changes_before = draft.has_unsaved_changes();
     let mut open = ui_state.show_settings;
     let mut footer_action = SettingsFooterAction::default();
 
-    egui::Window::new("Settings")
+    egui::Window::new(tr(lang, "Settings"))
         .id(egui::Id::unique("robs_settings_window"))
         .open(&mut open)
         .resizable(true)
@@ -776,7 +786,7 @@ pub fn render_settings_dialog(
                         .id_salt("robs_settings_page_scroll")
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            ui.heading(ui_state.settings_tab.label());
+                            ui.heading(tr(lang, ui_state.settings_tab.label()));
                             ui.separator();
                             ui.add_space(6.0);
 
@@ -854,8 +864,8 @@ pub fn render_settings_dialog(
     let should_cancel = footer_action.cancel_clicked;
     let should_close = footer_action.ok_clicked || footer_action.cancel_clicked;
 
-    // Live-preview Appearance and Accessibility draft changes immediately while the dialog stays
-    // open, and cleanly apply or revert on OK / Apply / Cancel / close.
+    // Live-preview Appearance, Accessibility, and Language draft changes immediately while the
+    // dialog stays open, and cleanly apply or revert on OK / Apply / Cancel / close.
     if should_apply {
         {
             let mut engine = runtime.engine.write();
@@ -868,8 +878,11 @@ pub fn render_settings_dialog(
             engine.telemetry.target_fps = engine.profile.video.fps();
         }
         draft.mark_saved();
+        let applied_lang = UiLanguage::from_code(&draft.global.language);
         set_preview_theme_override(ctx, None);
         set_preview_accessibility_override(ctx, None);
+        set_preview_language_override(ctx, None);
+        set_active_language(ctx, applied_lang);
         apply_obs_theme(ctx, &draft.global.ui);
         ui_state.studio_swap_scenes = draft.global.studio_swap_scenes;
         runtime.apply_global_audio_devices_to_collection();
@@ -884,17 +897,29 @@ pub fn render_settings_dialog(
             ctx.request_repaint();
         }
         match runtime.save_all() {
-            Ok(()) => ui_state.set_status("Settings saved"),
-            Err(err) => ui_state.set_status(format!("Settings applied (save warning: {err})")),
+            Ok(()) => ui_state.set_status(tr(applied_lang, "Settings saved")),
+            Err(err) => ui_state.set_status(if applied_lang.is_zh() {
+                format!("设置已应用（保存警告：{err}）")
+            } else {
+                format!("Settings applied (save warning: {err})")
+            }),
         }
     }
 
     if !open || should_close || should_cancel {
         set_preview_theme_override(ctx, None);
         set_preview_accessibility_override(ctx, None);
+        set_preview_language_override(ctx, None);
         if !should_apply {
-            let saved_ui = runtime.engine.read().global.ui.clone();
+            let (saved_ui, saved_lang) = {
+                let eng = runtime.engine.read();
+                (
+                    eng.global.ui.clone(),
+                    UiLanguage::from_code(&eng.global.language),
+                )
+            };
             apply_obs_theme(ctx, &saved_ui);
+            set_active_language(ctx, saved_lang);
         }
         ui_state.show_settings = false;
         draft.initialized = false;
@@ -902,7 +927,7 @@ pub fn render_settings_dialog(
         draft.recording_hotkey = None;
         draft.capturing_filter_hotkey = false;
     } else {
-        let (appearance_differs, accessibility_differs) = {
+        let (appearance_differs, accessibility_differs, language_differs) = {
             let engine = runtime.engine.read();
             let saved_ui = &engine.global.ui;
             let app_diff = draft.global.ui.theme != saved_ui.theme
@@ -910,7 +935,8 @@ pub fn render_settings_dialog(
                 || draft.global.ui.density != saved_ui.density
                 || (draft.global.ui.font_scale - saved_ui.font_scale).abs() > 0.005;
             let acc_diff = draft.global.accessibility != engine.global.accessibility;
-            (app_diff, acc_diff)
+            let lang_diff = draft.global.language != engine.global.language;
+            (app_diff, acc_diff, lang_diff)
         };
         if appearance_differs {
             set_preview_theme_override(ctx, Some(draft.global.ui.clone()));
@@ -923,6 +949,16 @@ pub fn render_settings_dialog(
         } else {
             set_preview_accessibility_override(ctx, None);
         }
+        let desired_lang = UiLanguage::from_code(&draft.global.language);
+        if language_differs {
+            set_preview_language_override(ctx, Some(desired_lang));
+        } else {
+            set_preview_language_override(ctx, None);
+        }
+        set_active_language(ctx, desired_lang);
+        if desired_lang != lang {
+            ctx.request_repaint();
+        }
     }
 
     ctx.data_mut(|d| d.insert_temp(state_id, draft));
@@ -930,12 +966,13 @@ pub fn render_settings_dialog(
 
 /// Tab 1: General settings (all 10 OBS Studio 32.0.2 sections).
 fn render_general_tab(ui: &mut egui::Ui, global: &mut GlobalConfig) {
+    let lang = active_language(ui.ctx());
     section_card(ui, "General", |ui| {
         egui::Grid::new("settings_gen_locale_grid")
             .num_columns(2)
             .spacing([14.0, 6.0])
             .show(ui, |ui| {
-                ui.label("Language:");
+                ui.label(tr(lang, "Language:"));
                 let lang_label = LANGUAGE_OPTIONS
                     .iter()
                     .find(|(code, _)| *code == global.language)
@@ -953,11 +990,11 @@ fn render_general_tab(ui: &mut egui::Ui, global: &mut GlobalConfig) {
         ui.add_space(4.0);
         ui.checkbox(
             &mut global.open_stats_on_startup,
-            "Open Stats dialog on startup",
+            tr(lang, "Open Stats dialog on startup"),
         );
         ui.checkbox(
             &mut global.hide_obs_from_capture,
-            "Hide OBS windows from screen capture",
+            tr(lang, "Hide OBS windows from screen capture"),
         );
     });
 
@@ -968,17 +1005,21 @@ fn render_general_tab(ui: &mut egui::Ui, global: &mut GlobalConfig) {
             .num_columns(2)
             .spacing([14.0, 6.0])
             .show(ui, |ui| {
-                ui.label("Update Channel:");
+                ui.label(tr(lang, "Update Channel:"));
                 let chan_label = UPDATE_CHANNELS
                     .iter()
                     .find(|(id, _)| *id == global.update_branch)
                     .map_or(global.update_branch.as_str(), |(_, lbl)| *lbl);
                 egui::ComboBox::from_id_salt("settings_gen_update_channel")
-                    .selected_text(chan_label)
+                    .selected_text(tr(lang, chan_label))
                     .width(240.0)
                     .show_ui(ui, |ui| {
                         for &(id, label) in UPDATE_CHANNELS {
-                            ui.selectable_value(&mut global.update_branch, id.to_owned(), label);
+                            ui.selectable_value(
+                                &mut global.update_branch,
+                                id.to_owned(),
+                                tr(lang, label),
+                            );
                         }
                     });
                 ui.end_row();
@@ -986,7 +1027,7 @@ fn render_general_tab(ui: &mut egui::Ui, global: &mut GlobalConfig) {
         ui.add_space(4.0);
         ui.checkbox(
             &mut global.enable_auto_updates,
-            "Automatically check for updates on startup",
+            tr(lang, "Automatically check for updates on startup"),
         );
     });
 
@@ -995,34 +1036,34 @@ fn render_general_tab(ui: &mut egui::Ui, global: &mut GlobalConfig) {
     section_card(ui, "Output", |ui| {
         ui.checkbox(
             &mut global.confirm_stream_start,
-            "Show confirmation dialog when starting streams",
+            tr(lang, "Show confirmation dialog when starting streams"),
         );
         ui.checkbox(
             &mut global.confirm_stream_stop,
-            "Show confirmation dialog when stopping streams",
+            tr(lang, "Show confirmation dialog when stopping streams"),
         );
         ui.checkbox(
             &mut global.confirm_record_stop,
-            "Show confirmation dialog when stopping recordings",
+            tr(lang, "Show confirmation dialog when stopping recordings"),
         );
         ui.checkbox(
             &mut global.record_when_streaming,
-            "Automatically record when streaming",
+            tr(lang, "Automatically record when streaming"),
         );
         ui.add_enabled_ui(global.record_when_streaming, |ui| {
             ui.checkbox(
                 &mut global.keep_recording_when_stream_stops,
-                "Keep recording when stream stops",
+                tr(lang, "Keep recording when stream stops"),
             );
         });
         ui.checkbox(
             &mut global.replay_buffer_while_streaming,
-            "Automatically start replay buffer when streaming",
+            tr(lang, "Automatically start replay buffer when streaming"),
         );
         ui.add_enabled_ui(global.replay_buffer_while_streaming, |ui| {
             ui.checkbox(
                 &mut global.keep_replay_buffer_stream_stops,
-                "Keep replay buffer active when stream stops",
+                tr(lang, "Keep replay buffer active when stream stops"),
             );
         });
     });
@@ -1030,13 +1071,13 @@ fn render_general_tab(ui: &mut egui::Ui, global: &mut GlobalConfig) {
     ui.add_space(8.0);
 
     section_card(ui, "Source Alignment Snapping", |ui| {
-        ui.checkbox(&mut global.ui.snap.enabled, "Enable Snapping");
+        ui.checkbox(&mut global.ui.snap.enabled, tr(lang, "Enable Snapping"));
         ui.add_enabled_ui(global.ui.snap.enabled, |ui| {
             egui::Grid::new("settings_snap_grid")
                 .num_columns(2)
                 .spacing([12.0, 6.0])
                 .show(ui, |ui| {
-                    ui.label("Snap Sensitivity:");
+                    ui.label(tr(lang, "Snap Sensitivity:"));
                     ui.add(
                         egui::DragValue::new(&mut global.ui.snap.distance_px)
                             .speed(0.5)
@@ -1095,15 +1136,15 @@ fn render_general_tab(ui: &mut egui::Ui, global: &mut GlobalConfig) {
                 });
             ui.checkbox(
                 &mut global.ui.snap.snap_screen_edges,
-                "Snap Sources to edge of screen",
+                tr(lang, "Snap Sources to edge of screen"),
             );
             ui.checkbox(
                 &mut global.ui.snap.snap_sources,
-                "Snap Sources to other Sources",
+                tr(lang, "Snap Sources to other Sources"),
             );
             ui.checkbox(
                 &mut global.ui.snap.snap_center,
-                "Snap Sources to horizontal and vertical center",
+                tr(lang, "Snap Sources to horizontal and vertical center"),
             );
             if ui
                 .checkbox(&mut global.ui.snap.show_grid, "Show alignment grid overlay")
@@ -1121,31 +1162,34 @@ fn render_general_tab(ui: &mut egui::Ui, global: &mut GlobalConfig) {
     section_card(ui, "Projectors", |ui| {
         ui.checkbox(
             &mut global.hide_projector_cursor,
-            "Hide cursor over projectors",
+            tr(lang, "Hide cursor over projectors"),
         );
         ui.checkbox(
             &mut global.projector_always_on_top,
-            "Make projectors always on top",
+            tr(lang, "Make projectors always on top"),
         );
-        ui.checkbox(&mut global.save_projectors, "Save projectors on exit");
+        ui.checkbox(
+            &mut global.save_projectors,
+            tr(lang, "Save projectors on exit"),
+        );
         ui.checkbox(
             &mut global.close_existing_projectors,
-            "Close existing projectors when opening new",
+            tr(lang, "Close existing projectors when opening new"),
         );
     });
 
     ui.add_space(8.0);
 
     section_card(ui, "System Tray", |ui| {
-        ui.checkbox(&mut global.sys_tray_enabled, "Enable");
+        ui.checkbox(&mut global.sys_tray_enabled, tr(lang, "Enable"));
         ui.add_enabled_ui(global.sys_tray_enabled, |ui| {
             ui.checkbox(
                 &mut global.sys_tray_when_started,
-                "Minimize to system tray when started",
+                tr(lang, "Minimize to system tray when started"),
             );
             ui.checkbox(
                 &mut global.sys_tray_minimize_to_tray,
-                "Always minimize to system tray instead of task bar",
+                tr(lang, "Always minimize to system tray instead of task bar"),
             );
         });
     });
@@ -1153,16 +1197,19 @@ fn render_general_tab(ui: &mut egui::Ui, global: &mut GlobalConfig) {
     ui.add_space(8.0);
 
     section_card(ui, "Preview", |ui| {
-        ui.checkbox(&mut global.overflow_hidden, "Hide overflow");
-        ui.checkbox(&mut global.overflow_always_visible, "Always show overflow");
+        ui.checkbox(&mut global.overflow_hidden, tr(lang, "Hide overflow"));
+        ui.checkbox(
+            &mut global.overflow_always_visible,
+            tr(lang, "Always show overflow"),
+        );
         ui.checkbox(
             &mut global.overflow_selection_hidden,
-            "Show overflow even when source is invisible",
+            tr(lang, "Show overflow even when source is invisible"),
         );
-        ui.checkbox(&mut global.ui.show_safe_areas, "Draw safe areas");
+        ui.checkbox(&mut global.ui.show_safe_areas, tr(lang, "Draw safe areas"));
         ui.checkbox(
             &mut global.ui.show_spacing_helpers,
-            "Draw spacing helpers",
+            tr(lang, "Draw spacing helpers"),
         );
     });
 
@@ -1171,7 +1218,10 @@ fn render_general_tab(ui: &mut egui::Ui, global: &mut GlobalConfig) {
     section_card(ui, "Importers", |ui| {
         ui.checkbox(
             &mut global.automatic_collection_search,
-            "Search known locations automatically when importing collections",
+            tr(
+                lang,
+                "Search known locations automatically when importing collections",
+            ),
         );
     });
 
@@ -1180,19 +1230,19 @@ fn render_general_tab(ui: &mut egui::Ui, global: &mut GlobalConfig) {
     section_card(ui, "Studio Mode", |ui| {
         ui.checkbox(
             &mut global.transition_on_double_click,
-            "Transition to scene when double-clicked",
+            tr(lang, "Transition to scene when double-clicked"),
         );
         ui.checkbox(
             &mut global.ui.studio_portrait_layout,
-            "Enable portrait/vertical layout",
+            tr(lang, "Enable portrait/vertical layout"),
         );
         ui.checkbox(
             &mut global.studio_mode_labels,
-            "Show preview/program labels",
+            tr(lang, "Show preview/program labels"),
         );
         ui.checkbox(
             &mut global.studio_swap_scenes,
-            "Swap preview/output scenes after transitioning",
+            tr(lang, "Swap preview/output scenes after transitioning"),
         );
     });
 
@@ -1201,26 +1251,33 @@ fn render_general_tab(ui: &mut egui::Ui, global: &mut GlobalConfig) {
     section_card(ui, "Multiview", |ui| {
         ui.checkbox(
             &mut global.multiview_mouse_switch,
-            "Click to switch between scenes",
+            tr(lang, "Click to switch between scenes"),
         );
-        ui.checkbox(&mut global.multiview_draw_names, "Show scene names");
-        ui.checkbox(&mut global.multiview_draw_areas, "Draw safe areas");
+        ui.checkbox(
+            &mut global.multiview_draw_names,
+            tr(lang, "Show scene names"),
+        );
+        ui.checkbox(&mut global.multiview_draw_areas, tr(lang, "Draw safe areas"));
         ui.add_space(4.0);
         egui::Grid::new("settings_gen_multiview_grid")
             .num_columns(2)
             .spacing([14.0, 6.0])
             .show(ui, |ui| {
-                ui.label("Multiview Layout:");
+                ui.label(tr(lang, "Multiview Layout:"));
                 let mv_label = MULTIVIEW_LAYOUTS
                     .iter()
                     .find(|(idx, _)| *idx == global.multiview_layout)
                     .map_or("Horizontal, Top (8 Scenes)", |(_, lbl)| *lbl);
                 egui::ComboBox::from_id_salt("settings_gen_multiview_layout")
-                    .selected_text(mv_label)
+                    .selected_text(tr(lang, mv_label))
                     .width(260.0)
                     .show_ui(ui, |ui| {
                         for &(idx, label) in MULTIVIEW_LAYOUTS {
-                            ui.selectable_value(&mut global.multiview_layout, idx, label);
+                            ui.selectable_value(
+                                &mut global.multiview_layout,
+                                idx,
+                                tr(lang, label),
+                            );
                         }
                     });
                 ui.end_row();
@@ -1230,19 +1287,24 @@ fn render_general_tab(ui: &mut egui::Ui, global: &mut GlobalConfig) {
 
 /// Tab 2: Appearance settings (theme, variant, density, font scale, workspace chrome).
 fn render_appearance_tab(ui: &mut egui::Ui, global: &mut GlobalConfig) {
+    let lang = active_language(ui.ctx());
     section_card(ui, "General", |ui| {
         egui::Grid::new("settings_theme_grid")
             .num_columns(2)
             .spacing([14.0, 8.0])
             .show(ui, |ui| {
-                ui.label("Theme:");
+                ui.label(tr(lang, "Theme:"));
                 egui::ComboBox::from_id_salt("settings_appearance_theme")
-                    .selected_text(&global.ui.theme)
+                    .selected_text(tr(lang, &global.ui.theme))
                     .width(220.0)
                     .show_ui(ui, |ui| {
                         for &theme in THEME_OPTIONS {
                             if ui
-                                .selectable_value(&mut global.ui.theme, theme.to_owned(), theme)
+                                .selectable_value(
+                                    &mut global.ui.theme,
+                                    theme.to_owned(),
+                                    tr(lang, theme),
+                                )
                                 .changed()
                             {
                                 // Reset style variant to Default when switching theme families so
@@ -1254,22 +1316,22 @@ fn render_appearance_tab(ui: &mut egui::Ui, global: &mut GlobalConfig) {
                     });
                 ui.end_row();
 
-                ui.label("Style:");
+                ui.label(tr(lang, "Style:"));
                 egui::ComboBox::from_id_salt("settings_appearance_variant")
-                    .selected_text(&global.ui.theme_variant)
+                    .selected_text(tr(lang, &global.ui.theme_variant))
                     .width(220.0)
                     .show_ui(ui, |ui| {
                         for &variant in THEME_VARIANTS {
                             ui.selectable_value(
                                 &mut global.ui.theme_variant,
                                 variant.to_owned(),
-                                variant,
+                                tr(lang, variant),
                             );
                         }
                     });
                 ui.end_row();
 
-                ui.label("Density:");
+                ui.label(tr(lang, "Density:"));
                 let densities = [
                     (UiDensity::Classic, "Classic"),
                     (UiDensity::Compact, "Compact"),
@@ -1281,16 +1343,16 @@ fn render_appearance_tab(ui: &mut egui::Ui, global: &mut GlobalConfig) {
                     .find(|(d, _)| *d == global.ui.density)
                     .map_or("Normal", |(_, l)| *l);
                 egui::ComboBox::from_id_salt("settings_appearance_density")
-                    .selected_text(density_label)
+                    .selected_text(tr(lang, density_label))
                     .width(220.0)
                     .show_ui(ui, |ui| {
                         for (density, label) in densities {
-                            ui.selectable_value(&mut global.ui.density, density, label);
+                            ui.selectable_value(&mut global.ui.density, density, tr(lang, label));
                         }
                     });
                 ui.end_row();
 
-                ui.label("Font Scale:");
+                ui.label(tr(lang, "Font Scale:"));
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::Slider::new(&mut global.ui.font_scale, 0.75..=2.0).show_value(false),
@@ -1302,7 +1364,7 @@ fn render_appearance_tab(ui: &mut egui::Ui, global: &mut GlobalConfig) {
                             .fixed_decimals(2)
                             .suffix("x"),
                     );
-                    if ui.small_button("Reset").clicked() {
+                    if ui.small_button(tr(lang, "Reset")).clicked() {
                         global.ui.font_scale = 1.0;
                     }
                 });
@@ -1313,10 +1375,19 @@ fn render_appearance_tab(ui: &mut egui::Ui, global: &mut GlobalConfig) {
     ui.add_space(8.0);
 
     section_card(ui, "Workspace Chrome", |ui| {
-        ui.checkbox(&mut global.ui.show_source_icons, "Show Source Icons");
-        ui.checkbox(&mut global.ui.show_context_bar, "Show Source Context Bar");
-        ui.checkbox(&mut global.ui.show_status_bar, "Show Status Bar");
-        ui.checkbox(&mut global.ui.show_dock_toolbars, "Show Dock Toolbars");
+        ui.checkbox(
+            &mut global.ui.show_source_icons,
+            tr(lang, "Show Source Icons"),
+        );
+        ui.checkbox(
+            &mut global.ui.show_context_bar,
+            tr(lang, "Show Source Context Bar"),
+        );
+        ui.checkbox(&mut global.ui.show_status_bar, tr(lang, "Show Status Bar"));
+        ui.checkbox(
+            &mut global.ui.show_dock_toolbars,
+            tr(lang, "Show Dock Toolbars"),
+        );
     });
 }
 
@@ -1327,6 +1398,7 @@ fn render_stream_tab(
     show_stream_key: &mut bool,
     show_auth_password: &mut bool,
 ) {
+    let lang = active_language(ui.ctx());
     let registry = ServiceRegistry::new();
     let services = registry.all();
 
@@ -1335,10 +1407,10 @@ fn render_stream_tab(
             .num_columns(2)
             .spacing([14.0, 8.0])
             .show(ui, |ui| {
-                ui.label("Service:");
+                ui.label(tr(lang, "Service:"));
                 let mut selected_service_name = profile.stream.service.clone();
                 egui::ComboBox::from_id_salt("settings_stream_service")
-                    .selected_text(&selected_service_name)
+                    .selected_text(tr(lang, &selected_service_name))
                     .width(340.0)
                     .show_ui(ui, |ui| {
                         for svc in services {
@@ -1346,7 +1418,7 @@ fn render_stream_tab(
                                 .selectable_value(
                                     &mut selected_service_name,
                                     svc.name.clone(),
-                                    &svc.name,
+                                    tr(lang, &svc.name),
                                 )
                                 .changed()
                             {
@@ -1366,7 +1438,7 @@ fn render_stream_tab(
                 let mut expose_custom_server =
                     is_custom_service || profile.stream.server == "Custom...";
 
-                ui.label("Server:");
+                ui.label(tr(lang, "Server:"));
                 if let Some(svc) = registry.find(&profile.stream.service) {
                     if is_custom_service {
                         ui.add(
@@ -1376,14 +1448,14 @@ fn render_stream_tab(
                         );
                     } else {
                         let current_label = if profile.stream.server == "Custom..." {
-                            "Custom..."
+                            tr(lang, "Custom...")
                         } else {
                             svc.servers
                                 .iter()
                                 .find(|s| s.url == profile.stream.server)
                                 .map(|s| s.name.as_str())
                                 .unwrap_or(if profile.stream.server.is_empty() {
-                                    "Select server..."
+                                    tr(lang, "Select server...")
                                 } else {
                                     profile.stream.server.as_str()
                                 })
@@ -1402,7 +1474,7 @@ fn render_stream_tab(
                                 ui.selectable_value(
                                     &mut profile.stream.server,
                                     "Custom...".to_owned(),
-                                    "Custom...",
+                                    tr(lang, "Custom..."),
                                 );
                             });
                         expose_custom_server = profile.stream.server == "Custom...";
@@ -1418,7 +1490,7 @@ fn render_stream_tab(
                 ui.end_row();
 
                 if expose_custom_server && !is_custom_service {
-                    ui.label("Custom Server URL:");
+                    ui.label(tr(lang, "Custom Server URL:"));
                     ui.add(
                         egui::TextEdit::singleline(&mut profile.stream.custom_server)
                             .desired_width(340.0)
@@ -1427,15 +1499,19 @@ fn render_stream_tab(
                     ui.end_row();
                 }
 
-                ui.label("Stream Key:");
+                ui.label(tr(lang, "Stream Key:"));
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut profile.stream.stream_key)
                             .password(!*show_stream_key)
                             .desired_width(270.0)
-                            .hint_text("Paste stream key..."),
+                            .hint_text(tr(lang, "Paste stream key...")),
                     );
-                    let toggle_label = if *show_stream_key { "Hide" } else { "Show" };
+                    let toggle_label = if *show_stream_key {
+                        tr(lang, "Hide")
+                    } else {
+                        tr(lang, "Show")
+                    };
                     if ui.button(toggle_label).clicked() {
                         *show_stream_key = !*show_stream_key;
                     }
@@ -1444,27 +1520,31 @@ fn render_stream_tab(
             });
 
         ui.add_space(6.0);
-        ui.checkbox(&mut profile.stream.use_auth, "Use authentication");
+        ui.checkbox(&mut profile.stream.use_auth, tr(lang, "Use authentication"));
         ui.add_enabled_ui(profile.stream.use_auth, |ui| {
             egui::Grid::new("settings_stream_auth_grid")
                 .num_columns(2)
                 .spacing([14.0, 6.0])
                 .show(ui, |ui| {
-                    ui.label("Username:");
+                    ui.label(tr(lang, "Username:"));
                     ui.add(
                         egui::TextEdit::singleline(&mut profile.stream.auth_username)
                             .desired_width(270.0),
                     );
                     ui.end_row();
 
-                    ui.label("Password:");
+                    ui.label(tr(lang, "Password:"));
                     ui.horizontal(|ui| {
                         ui.add(
                             egui::TextEdit::singleline(&mut profile.stream.auth_password)
                                 .password(!*show_auth_password)
                                 .desired_width(270.0),
                         );
-                        let lbl = if *show_auth_password { "Hide" } else { "Show" };
+                        let lbl = if *show_auth_password {
+                            tr(lang, "Hide")
+                        } else {
+                            tr(lang, "Show")
+                        };
                         if ui.button(lbl).clicked() {
                             *show_auth_password = !*show_auth_password;
                         }
@@ -1476,11 +1556,11 @@ fn render_stream_tab(
         ui.add_space(6.0);
         ui.checkbox(
             &mut profile.stream.ignore_service_recommendations,
-            "Ignore streaming service setting recommendations",
+            tr(lang, "Ignore streaming service setting recommendations"),
         );
         ui.checkbox(
             &mut profile.stream.bandwidth_test,
-            "Enable Bandwidth Test Mode (Twitch)",
+            tr(lang, "Enable Bandwidth Test Mode (Twitch)"),
         );
 
         ui.add_space(4.0);
@@ -1488,20 +1568,20 @@ fn render_stream_tab(
             .num_columns(2)
             .spacing([14.0, 6.0])
             .show(ui, |ui| {
-                ui.label("Twitch Chat Add-ons:");
+                ui.label(tr(lang, "Twitch Chat Add-ons:"));
                 let addon_label = TWITCH_ADDONS
                     .iter()
                     .find(|(val, _)| *val == profile.stream.twitch_addon)
                     .map_or(profile.stream.twitch_addon.as_str(), |(_, lbl)| *lbl);
                 egui::ComboBox::from_id_salt("settings_stream_twitch_addon")
-                    .selected_text(addon_label)
+                    .selected_text(tr(lang, addon_label))
                     .width(240.0)
                     .show_ui(ui, |ui| {
                         for &(val, label) in TWITCH_ADDONS {
                             ui.selectable_value(
                                 &mut profile.stream.twitch_addon,
                                 val.to_owned(),
-                                label,
+                                tr(lang, label),
                             );
                         }
                     });
@@ -1510,17 +1590,24 @@ fn render_stream_tab(
 
         if let Some(svc) = registry.find(&profile.stream.service) {
             ui.add_space(4.0);
-            ui.label(
-                RichText::new(format!(
+            let rec_text = if lang.is_zh() {
+                format!(
+                    "服务建议 — 协议：{:?} | 最大视频码率：{} Kbps | 最大音频码率：{} Kbps | 关键帧间隔：{} 秒",
+                    svc.protocol,
+                    svc.recommended.max_video_bitrate_kbps,
+                    svc.recommended.max_audio_bitrate_kbps,
+                    svc.recommended.keyint_secs
+                )
+            } else {
+                format!(
                     "Service Recommendations - Protocol: {:?} | Max Video: {} Kbps | Max Audio: {} Kbps | Keyframe: {}s",
                     svc.protocol,
                     svc.recommended.max_video_bitrate_kbps,
                     svc.recommended.max_audio_bitrate_kbps,
                     svc.recommended.keyint_secs
-                ))
-                .small()
-                .color(TEXT_MUTED),
-            );
+                )
+            };
+            ui.label(RichText::new(rec_text).small().color(TEXT_MUTED));
         }
     });
 
@@ -1529,16 +1616,19 @@ fn render_stream_tab(
     section_card(ui, "Multitrack Video (Enhanced Broadcasting)", |ui| {
         ui.checkbox(
             &mut profile.stream.multitrack_video_enabled,
-            "Enable Enhanced Broadcasting",
+            tr(lang, "Enable Enhanced Broadcasting"),
         );
         ui.add_enabled_ui(profile.stream.multitrack_video_enabled, |ui| {
             egui::Grid::new("settings_stream_multitrack_grid")
                 .num_columns(2)
                 .spacing([14.0, 6.0])
                 .show(ui, |ui| {
-                    ui.label("Maximum Streaming Bandwidth:");
+                    ui.label(tr(lang, "Maximum Streaming Bandwidth:"));
                     ui.horizontal(|ui| {
-                        ui.checkbox(&mut profile.stream.multitrack_max_bitrate_auto, "Auto");
+                        ui.checkbox(
+                            &mut profile.stream.multitrack_max_bitrate_auto,
+                            tr(lang, "Auto"),
+                        );
                         ui.add_enabled(
                             !profile.stream.multitrack_max_bitrate_auto,
                             egui::DragValue::new(&mut profile.stream.multitrack_max_bitrate_kbps)
@@ -1549,9 +1639,12 @@ fn render_stream_tab(
                     });
                     ui.end_row();
 
-                    ui.label("Maximum Video Tracks:");
+                    ui.label(tr(lang, "Maximum Video Tracks:"));
                     ui.horizontal(|ui| {
-                        ui.checkbox(&mut profile.stream.multitrack_max_tracks_auto, "Auto");
+                        ui.checkbox(
+                            &mut profile.stream.multitrack_max_tracks_auto,
+                            tr(lang, "Auto"),
+                        );
                         ui.add_enabled(
                             !profile.stream.multitrack_max_tracks_auto,
                             egui::DragValue::new(&mut profile.stream.multitrack_max_tracks)
@@ -1571,7 +1664,7 @@ fn render_stream_tab(
             .num_columns(2)
             .spacing([14.0, 6.0])
             .show(ui, |ui| {
-                ui.label("Simulcast Layers:");
+                ui.label(tr(lang, "Simulcast Layers:"));
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::DragValue::new(&mut profile.stream.whip_simulcast_layers)
@@ -1579,9 +1672,12 @@ fn render_stream_tab(
                             .range(1..=4),
                     );
                     ui.label(
-                        RichText::new("(1 = single layer, 2-4 = multi-layer WebRTC simulcast)")
-                            .small()
-                            .color(TEXT_MUTED),
+                        RichText::new(tr(
+                            lang,
+                            "(1 = single layer, 2-4 = multi-layer WebRTC simulcast)",
+                        ))
+                        .small()
+                        .color(TEXT_MUTED),
                     );
                 });
                 ui.end_row();
@@ -1595,16 +1691,25 @@ fn render_output_tab(
     profile: &mut ProfileConfig,
     adv_tab: &mut AdvancedOutputTab,
 ) {
+    let lang = active_language(ui.ctx());
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Output Mode:").strong());
+        ui.label(RichText::new(tr(lang, "Output Mode:")).strong());
         egui::ComboBox::from_id_salt("settings_output_mode")
             .selected_text(match profile.output_mode {
-                OutputMode::Simple => "Simple",
-                OutputMode::Advanced => "Advanced",
+                OutputMode::Simple => tr(lang, "Simple"),
+                OutputMode::Advanced => tr(lang, "Advanced"),
             })
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut profile.output_mode, OutputMode::Simple, "Simple");
-                ui.selectable_value(&mut profile.output_mode, OutputMode::Advanced, "Advanced");
+                ui.selectable_value(
+                    &mut profile.output_mode,
+                    OutputMode::Simple,
+                    tr(lang, "Simple"),
+                );
+                ui.selectable_value(
+                    &mut profile.output_mode,
+                    OutputMode::Advanced,
+                    tr(lang, "Advanced"),
+                );
             });
     });
 
@@ -1618,12 +1723,13 @@ fn render_output_tab(
 
 /// Renders Simple-mode Output settings (Streaming, Recording, Replay Buffer).
 fn render_simple_output(ui: &mut egui::Ui, profile: &mut ProfileConfig) {
+    let lang = active_language(ui.ctx());
     section_card(ui, "Streaming", |ui| {
         egui::Grid::new("settings_simple_stream_grid")
             .num_columns(2)
             .spacing([14.0, 6.0])
             .show(ui, |ui| {
-                ui.label("Video Bitrate:");
+                ui.label(tr(lang, "Video Bitrate:"));
                 ui.add(
                     egui::DragValue::new(&mut profile.simple_output.video_bitrate_kbps)
                         .speed(50)
@@ -1632,26 +1738,26 @@ fn render_simple_output(ui: &mut egui::Ui, profile: &mut ProfileConfig) {
                 );
                 ui.end_row();
 
-                ui.label("Video Encoder:");
+                ui.label(tr(lang, "Video Encoder:"));
                 let venc_label = SIMPLE_VIDEO_ENCODERS
                     .iter()
                     .find(|(id, _)| *id == profile.simple_output.video_encoder)
                     .map_or(profile.simple_output.video_encoder.as_str(), |(_, l)| *l);
                 egui::ComboBox::from_id_salt("settings_simple_video_encoder")
-                    .selected_text(venc_label)
+                    .selected_text(tr(lang, venc_label))
                     .width(240.0)
                     .show_ui(ui, |ui| {
                         for &(id, label) in SIMPLE_VIDEO_ENCODERS {
                             ui.selectable_value(
                                 &mut profile.simple_output.video_encoder,
                                 id.to_owned(),
-                                label,
+                                tr(lang, label),
                             );
                         }
                     });
                 ui.end_row();
 
-                ui.label("Audio Bitrate:");
+                ui.label(tr(lang, "Audio Bitrate:"));
                 egui::ComboBox::from_id_salt("settings_simple_audio_bitrate")
                     .selected_text(format!("{} Kbps", profile.simple_output.audio_bitrate_kbps))
                     .show_ui(ui, |ui| {
@@ -1665,7 +1771,7 @@ fn render_simple_output(ui: &mut egui::Ui, profile: &mut ProfileConfig) {
                     });
                 ui.end_row();
 
-                ui.label("Audio Encoder:");
+                ui.label(tr(lang, "Audio Encoder:"));
                 let aenc_label = SIMPLE_AUDIO_ENCODERS
                     .iter()
                     .find(|(id, _)| *id == profile.simple_output.audio_encoder)
@@ -1688,7 +1794,7 @@ fn render_simple_output(ui: &mut egui::Ui, profile: &mut ProfileConfig) {
         ui.add_space(4.0);
         ui.checkbox(
             &mut profile.simple_output.use_advanced_encoder,
-            "Enable Advanced Encoder Settings",
+            tr(lang, "Enable Advanced Encoder Settings"),
         );
 
         ui.add_enabled_ui(profile.simple_output.use_advanced_encoder, |ui| {
@@ -1696,7 +1802,7 @@ fn render_simple_output(ui: &mut egui::Ui, profile: &mut ProfileConfig) {
                 .num_columns(2)
                 .spacing([14.0, 6.0])
                 .show(ui, |ui| {
-                    ui.label("Encoder Preset:");
+                    ui.label(tr(lang, "Encoder Preset:"));
                     egui::ComboBox::from_id_salt("settings_simple_encoder_preset")
                         .selected_text(&profile.simple_output.encoder_preset)
                         .width(220.0)
@@ -1711,7 +1817,7 @@ fn render_simple_output(ui: &mut egui::Ui, profile: &mut ProfileConfig) {
                         });
                     ui.end_row();
 
-                    ui.label("Custom Encoder Settings:");
+                    ui.label(tr(lang, "Custom Encoder Settings:"));
                     ui.add(
                         egui::TextEdit::singleline(
                             &mut profile.simple_output.custom_encoder_settings,
@@ -1726,7 +1832,7 @@ fn render_simple_output(ui: &mut egui::Ui, profile: &mut ProfileConfig) {
         ui.add_space(4.0);
         ui.checkbox(
             &mut profile.simple_output.vod_track_enabled,
-            "Enable Twitch VOD Track (Track 2)",
+            tr(lang, "Enable Twitch VOD Track (Track 2)"),
         );
     });
 
@@ -1737,14 +1843,14 @@ fn render_simple_output(ui: &mut egui::Ui, profile: &mut ProfileConfig) {
             .num_columns(2)
             .spacing([14.0, 6.0])
             .show(ui, |ui| {
-                ui.label("Recording Path:");
+                ui.label(tr(lang, "Recording Path:"));
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut profile.simple_output.recording_path)
                             .desired_width(260.0)
-                            .hint_text("Default recordings directory"),
+                            .hint_text(tr(lang, "Default recordings directory")),
                     );
-                    if ui.button("Browse...").clicked() {
+                    if ui.button(tr(lang, "Browse...")).clicked() {
                         if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                             profile.simple_output.recording_path = dir.display().to_string();
                         }
@@ -1755,29 +1861,30 @@ fn render_simple_output(ui: &mut egui::Ui, profile: &mut ProfileConfig) {
                 ui.label("");
                 ui.checkbox(
                     &mut profile.simple_output.filename_without_space,
-                    "Generate File Name without Space",
+                    tr(lang, "Generate File Name without Space"),
                 );
                 ui.end_row();
 
-                ui.label("Recording Quality:");
+                ui.label(tr(lang, "Recording Quality:"));
                 egui::ComboBox::from_id_salt("settings_simple_rec_quality")
-                    .selected_text(&profile.simple_output.recording_quality)
+                    .selected_text(tr(lang, &profile.simple_output.recording_quality))
                     .width(280.0)
                     .show_ui(ui, |ui| {
                         for &q in SIMPLE_REC_QUALITIES {
                             ui.selectable_value(
                                 &mut profile.simple_output.recording_quality,
                                 q.to_owned(),
-                                q,
+                                tr(lang, q),
                             );
                         }
                     });
                 ui.end_row();
 
-                ui.label("Recording Format:");
+                ui.label(tr(lang, "Recording Format:"));
                 egui::ComboBox::from_id_salt("settings_simple_rec_format")
-                    .selected_text(recording_format_label(
-                        &profile.simple_output.recording_format,
+                    .selected_text(tr(
+                        lang,
+                        recording_format_label(&profile.simple_output.recording_format),
                     ))
                     .width(280.0)
                     .show_ui(ui, |ui| {
@@ -1785,13 +1892,13 @@ fn render_simple_output(ui: &mut egui::Ui, profile: &mut ProfileConfig) {
                             ui.selectable_value(
                                 &mut profile.simple_output.recording_format,
                                 id.to_owned(),
-                                label,
+                                tr(lang, label),
                             );
                         }
                     });
                 ui.end_row();
 
-                ui.label("Video Encoder:");
+                ui.label(tr(lang, "Video Encoder:"));
                 let rec_venc_label = if profile.simple_output.rec_encoder == "Same as stream" {
                     "Same as stream"
                 } else {
@@ -1801,25 +1908,25 @@ fn render_simple_output(ui: &mut egui::Ui, profile: &mut ProfileConfig) {
                         .map_or(profile.simple_output.rec_encoder.as_str(), |(_, l)| *l)
                 };
                 egui::ComboBox::from_id_salt("settings_simple_rec_encoder")
-                    .selected_text(rec_venc_label)
+                    .selected_text(tr(lang, rec_venc_label))
                     .width(280.0)
                     .show_ui(ui, |ui| {
                         ui.selectable_value(
                             &mut profile.simple_output.rec_encoder,
                             "Same as stream".to_owned(),
-                            "Same as stream",
+                            tr(lang, "Same as stream"),
                         );
                         for &(id, label) in SIMPLE_VIDEO_ENCODERS {
                             ui.selectable_value(
                                 &mut profile.simple_output.rec_encoder,
                                 id.to_owned(),
-                                label,
+                                tr(lang, label),
                             );
                         }
                     });
                 ui.end_row();
 
-                ui.label("Audio Encoder:");
+                ui.label(tr(lang, "Audio Encoder:"));
                 let rec_aenc_label = SIMPLE_AUDIO_ENCODERS
                     .iter()
                     .find(|(id, _)| *id == profile.simple_output.rec_audio_encoder)
@@ -1841,11 +1948,11 @@ fn render_simple_output(ui: &mut egui::Ui, profile: &mut ProfileConfig) {
                     });
                 ui.end_row();
 
-                ui.label("Audio Tracks:");
+                ui.label(tr(lang, "Audio Tracks:"));
                 render_track_bitmask_checkboxes(ui, &mut profile.simple_output.rec_tracks_mask);
                 ui.end_row();
 
-                ui.label("Custom Muxer Settings:");
+                ui.label(tr(lang, "Custom Muxer Settings:"));
                 ui.add(
                     egui::TextEdit::singleline(&mut profile.simple_output.custom_muxer_settings)
                         .desired_width(280.0)
@@ -1860,14 +1967,14 @@ fn render_simple_output(ui: &mut egui::Ui, profile: &mut ProfileConfig) {
     section_card(ui, "Replay Buffer", |ui| {
         ui.checkbox(
             &mut profile.simple_output.replay_buffer_enabled,
-            "Enable Replay Buffer",
+            tr(lang, "Enable Replay Buffer"),
         );
         ui.add_enabled_ui(profile.simple_output.replay_buffer_enabled, |ui| {
             egui::Grid::new("settings_simple_replay_grid")
                 .num_columns(2)
                 .spacing([14.0, 6.0])
                 .show(ui, |ui| {
-                    ui.label("Maximum Replay Time:");
+                    ui.label(tr(lang, "Maximum Replay Time:"));
                     ui.add(
                         egui::DragValue::new(&mut profile.simple_output.replay_buffer_secs)
                             .speed(1)
@@ -1876,7 +1983,7 @@ fn render_simple_output(ui: &mut egui::Ui, profile: &mut ProfileConfig) {
                     );
                     ui.end_row();
 
-                    ui.label("Maximum Memory:");
+                    ui.label(tr(lang, "Maximum Memory:"));
                     ui.add(
                         egui::DragValue::new(&mut profile.simple_output.replay_buffer_max_mb)
                             .speed(16)
@@ -1885,14 +1992,14 @@ fn render_simple_output(ui: &mut egui::Ui, profile: &mut ProfileConfig) {
                     );
                     ui.end_row();
 
-                    ui.label("Filename Prefix:");
+                    ui.label(tr(lang, "Filename Prefix:"));
                     ui.add(
                         egui::TextEdit::singleline(&mut profile.simple_output.replay_buffer_prefix)
                             .desired_width(200.0),
                     );
                     ui.end_row();
 
-                    ui.label("Filename Suffix:");
+                    ui.label(tr(lang, "Filename Suffix:"));
                     ui.add(
                         egui::TextEdit::singleline(&mut profile.simple_output.replay_buffer_suffix)
                             .desired_width(200.0),
@@ -1909,10 +2016,12 @@ fn render_advanced_output(
     profile: &mut ProfileConfig,
     adv_tab: &mut AdvancedOutputTab,
 ) {
+    let lang = active_language(ui.ctx());
     ui.horizontal(|ui| {
         for &tab in &AdvancedOutputTab::ALL {
             let selected = *adv_tab == tab;
-            let mut btn = egui::Button::selectable(selected, RichText::new(tab.label()).strong());
+            let mut btn =
+                egui::Button::selectable(selected, RichText::new(tr(lang, tab.label())).strong());
             if selected {
                 btn = btn.fill(PRIMARY);
             }
@@ -1934,6 +2043,7 @@ fn render_advanced_output(
 
 /// Advanced Output Sub-tab 1: Streaming.
 fn render_advanced_streaming_subtab(ui: &mut egui::Ui, profile: &mut ProfileConfig) {
+    let lang = active_language(ui.ctx());
     let adv = &mut profile.advanced_output;
 
     section_card(ui, "Streaming Settings", |ui| {
@@ -1941,7 +2051,7 @@ fn render_advanced_streaming_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
             .num_columns(2)
             .spacing([14.0, 6.0])
             .show(ui, |ui| {
-                ui.label("Audio Track:");
+                ui.label(tr(lang, "Audio Track:"));
                 ui.horizontal(|ui| {
                     for track in 1u8..=6 {
                         ui.radio_value(&mut adv.stream_track, track, format!("{track}"));
@@ -1949,7 +2059,7 @@ fn render_advanced_streaming_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                 });
                 ui.end_row();
 
-                ui.checkbox(&mut adv.vod_track_enabled, "Twitch VOD Track:");
+                ui.checkbox(&mut adv.vod_track_enabled, tr(lang, "Twitch VOD Track:"));
                 ui.add_enabled_ui(adv.vod_track_enabled, |ui| {
                     ui.horizontal(|ui| {
                         for track in 1u8..=6 {
@@ -1959,7 +2069,7 @@ fn render_advanced_streaming_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                 });
                 ui.end_row();
 
-                ui.label("Video Encoder:");
+                ui.label(tr(lang, "Video Encoder:"));
                 let venc_label = ADV_VIDEO_ENCODERS
                     .iter()
                     .find(|(id, _)| *id == adv.video_encoder)
@@ -1974,7 +2084,7 @@ fn render_advanced_streaming_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                     });
                 ui.end_row();
 
-                ui.label("Audio Encoder:");
+                ui.label(tr(lang, "Audio Encoder:"));
                 let aenc_label = ADV_AUDIO_ENCODERS
                     .iter()
                     .find(|(id, _)| *id == adv.audio_encoder)
@@ -1989,7 +2099,7 @@ fn render_advanced_streaming_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                     });
                 ui.end_row();
 
-                ui.checkbox(&mut adv.rescale_enabled, "Rescale Output:");
+                ui.checkbox(&mut adv.rescale_enabled, tr(lang, "Rescale Output:"));
                 ui.add_enabled_ui(adv.rescale_enabled, |ui| {
                     ui.horizontal(|ui| {
                         let filters = [
@@ -2003,11 +2113,15 @@ fn render_advanced_streaming_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                             .find(|(st, _)| *st == adv.rescale_filter)
                             .map_or("Bicubic", |(_, l)| *l);
                         egui::ComboBox::from_id_salt("settings_adv_stream_rescale_filter")
-                            .selected_text(flt_lbl)
+                            .selected_text(tr(lang, flt_lbl))
                             .width(100.0)
                             .show_ui(ui, |ui| {
                                 for (st, lbl) in filters {
-                                    ui.selectable_value(&mut adv.rescale_filter, st, lbl);
+                                    ui.selectable_value(
+                                        &mut adv.rescale_filter,
+                                        st,
+                                        tr(lang, lbl),
+                                    );
                                 }
                             });
                         ui.label("W:");
@@ -2027,7 +2141,7 @@ fn render_advanced_streaming_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                 ui.end_row();
                 ui.checkbox(
                     &mut adv.apply_service_settings,
-                    "Enforce streaming service encoder settings",
+                    tr(lang, "Enforce streaming service encoder settings"),
                 );
                 ui.label("");
                 ui.end_row();
@@ -2042,19 +2156,23 @@ fn render_advanced_streaming_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
             .num_columns(2)
             .spacing([14.0, 6.0])
             .show(ui, |ui| {
-                ui.label("Rate Control:");
+                ui.label(tr(lang, "Rate Control:"));
                 egui::ComboBox::from_id_salt("settings_adv_stream_rc")
-                    .selected_text(&adv.rate_control)
+                    .selected_text(tr(lang, &adv.rate_control))
                     .width(200.0)
                     .show_ui(ui, |ui| {
                         for &rc in RATE_CONTROL_MODES {
-                            ui.selectable_value(&mut adv.rate_control, rc.to_owned(), rc);
+                            ui.selectable_value(
+                                &mut adv.rate_control,
+                                rc.to_owned(),
+                                tr(lang, rc),
+                            );
                         }
                     });
                 ui.end_row();
 
                 if adv.rate_control == "CQP" || adv.rate_control == "CRF" {
-                    ui.label("CQ / CRF Level:");
+                    ui.label(tr(lang, "CQ / CRF Level:"));
                     ui.add(
                         egui::DragValue::new(&mut adv.cq_level)
                             .speed(1)
@@ -2062,7 +2180,7 @@ fn render_advanced_streaming_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                     );
                     ui.end_row();
                 } else if adv.rate_control != "Lossless" {
-                    ui.label("Bitrate:");
+                    ui.label(tr(lang, "Bitrate:"));
                     ui.add(
                         egui::DragValue::new(&mut adv.bitrate_kbps)
                             .speed(50)
@@ -2072,7 +2190,7 @@ fn render_advanced_streaming_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                     ui.end_row();
 
                     if adv.rate_control == "VBR" {
-                        ui.label("Max Bitrate:");
+                        ui.label(tr(lang, "Max Bitrate:"));
                         ui.add(
                             egui::DragValue::new(&mut adv.max_bitrate_kbps)
                                 .speed(50)
@@ -2084,7 +2202,10 @@ fn render_advanced_streaming_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                 }
 
                 if !is_nvenc {
-                    ui.checkbox(&mut adv.use_custom_bufsize, "Use Custom Buffer Size:");
+                    ui.checkbox(
+                        &mut adv.use_custom_bufsize,
+                        tr(lang, "Use Custom Buffer Size:"),
+                    );
                     ui.add_enabled(
                         adv.use_custom_bufsize,
                         egui::DragValue::new(&mut adv.bufsize_kbps)
@@ -2095,7 +2216,7 @@ fn render_advanced_streaming_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                     ui.end_row();
                 }
 
-                ui.label("Keyframe Interval (0=auto):");
+                ui.label(tr(lang, "Keyframe Interval (0=auto):"));
                 ui.add(
                     egui::DragValue::new(&mut adv.keyint_sec)
                         .speed(1)
@@ -2105,79 +2226,91 @@ fn render_advanced_streaming_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                 ui.end_row();
 
                 if is_nvenc {
-                    ui.label("Preset:");
+                    ui.label(tr(lang, "Preset:"));
                     let preset_lbl = NVENC_PRESETS
                         .iter()
                         .find(|(id, _)| id.eq_ignore_ascii_case(&adv.preset))
                         .map_or(adv.preset.as_str(), |(_, l)| *l);
                     egui::ComboBox::from_id_salt("settings_adv_stream_nvenc_preset")
-                        .selected_text(preset_lbl)
+                        .selected_text(tr(lang, preset_lbl))
                         .width(240.0)
                         .show_ui(ui, |ui| {
                             for &(id, label) in NVENC_PRESETS {
-                                ui.selectable_value(&mut adv.preset, id.to_owned(), label);
+                                ui.selectable_value(
+                                    &mut adv.preset,
+                                    id.to_owned(),
+                                    tr(lang, label),
+                                );
                             }
                         });
                     ui.end_row();
 
-                    ui.label("Tuning:");
+                    ui.label(tr(lang, "Tuning:"));
                     let tune_lbl = NVENC_TUNINGS
                         .iter()
                         .find(|(id, _)| id.eq_ignore_ascii_case(&adv.tune))
                         .map_or("High Quality", |(_, l)| *l);
                     egui::ComboBox::from_id_salt("settings_adv_stream_nvenc_tune")
-                        .selected_text(tune_lbl)
+                        .selected_text(tr(lang, tune_lbl))
                         .width(240.0)
                         .show_ui(ui, |ui| {
                             for &(id, label) in NVENC_TUNINGS {
-                                ui.selectable_value(&mut adv.tune, id.to_owned(), label);
+                                ui.selectable_value(&mut adv.tune, id.to_owned(), tr(lang, label));
                             }
                         });
                     ui.end_row();
 
-                    ui.label("Multipass Mode:");
+                    ui.label(tr(lang, "Multipass Mode:"));
                     let mp_lbl = NVENC_MULTIPASS_MODES
                         .iter()
                         .find(|(id, _)| id.eq_ignore_ascii_case(&adv.multipass))
                         .map_or("Two Passes (Quarter Resolution)", |(_, l)| *l);
                     egui::ComboBox::from_id_salt("settings_adv_stream_nvenc_multipass")
-                        .selected_text(mp_lbl)
+                        .selected_text(tr(lang, mp_lbl))
                         .width(240.0)
                         .show_ui(ui, |ui| {
                             for &(id, label) in NVENC_MULTIPASS_MODES {
-                                ui.selectable_value(&mut adv.multipass, id.to_owned(), label);
+                                ui.selectable_value(
+                                    &mut adv.multipass,
+                                    id.to_owned(),
+                                    tr(lang, label),
+                                );
                             }
                         });
                     ui.end_row();
 
-                    ui.label("Profile:");
+                    ui.label(tr(lang, "Profile:"));
                     egui::ComboBox::from_id_salt("settings_adv_stream_profile")
-                        .selected_text(&adv.profile)
+                        .selected_text(tr(lang, &adv.profile))
                         .width(180.0)
                         .show_ui(ui, |ui| {
                             for &prof in VIDEO_PROFILES {
-                                ui.selectable_value(&mut adv.profile, prof.to_owned(), prof);
+                                ui.selectable_value(
+                                    &mut adv.profile,
+                                    prof.to_owned(),
+                                    tr(lang, prof),
+                                );
                             }
                         });
                     ui.end_row();
 
                     ui.label("");
-                    ui.checkbox(&mut adv.lookahead, "Look-ahead");
+                    ui.checkbox(&mut adv.lookahead, tr(lang, "Look-ahead"));
                     ui.end_row();
 
                     ui.label("");
-                    ui.checkbox(&mut adv.psycho_aq, "Adaptive Quantization");
+                    ui.checkbox(&mut adv.psycho_aq, tr(lang, "Adaptive Quantization"));
                     ui.end_row();
 
                     ui.label("GPU:");
                     ui.add(egui::DragValue::new(&mut adv.gpu_index).speed(1).range(0..=7));
                     ui.end_row();
 
-                    ui.label("Max B-frames:");
+                    ui.label(tr(lang, "Max B-frames:"));
                     ui.add(egui::DragValue::new(&mut adv.max_b_frames).speed(1).range(0..=4));
                     ui.end_row();
                 } else {
-                    ui.label("CPU Usage Preset:");
+                    ui.label(tr(lang, "CPU Usage Preset:"));
                     egui::ComboBox::from_id_salt("settings_adv_stream_preset")
                         .selected_text(&adv.preset)
                         .width(180.0)
@@ -2188,30 +2321,38 @@ fn render_advanced_streaming_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                         });
                     ui.end_row();
 
-                    ui.label("Profile:");
+                    ui.label(tr(lang, "Profile:"));
                     egui::ComboBox::from_id_salt("settings_adv_stream_profile")
-                        .selected_text(&adv.profile)
+                        .selected_text(tr(lang, &adv.profile))
                         .width(180.0)
                         .show_ui(ui, |ui| {
                             for &prof in VIDEO_PROFILES {
-                                ui.selectable_value(&mut adv.profile, prof.to_owned(), prof);
+                                ui.selectable_value(
+                                    &mut adv.profile,
+                                    prof.to_owned(),
+                                    tr(lang, prof),
+                                );
                             }
                         });
                     ui.end_row();
 
-                    ui.label("Tune:");
+                    ui.label(tr(lang, "Tune:"));
                     egui::ComboBox::from_id_salt("settings_adv_stream_tune")
-                        .selected_text(&adv.tune)
+                        .selected_text(tr(lang, &adv.tune))
                         .width(180.0)
                         .show_ui(ui, |ui| {
                             for &tune in VIDEO_TUNES {
-                                ui.selectable_value(&mut adv.tune, tune.to_owned(), tune);
+                                ui.selectable_value(
+                                    &mut adv.tune,
+                                    tune.to_owned(),
+                                    tr(lang, tune),
+                                );
                             }
                         });
                     ui.end_row();
                 }
 
-                ui.label("Custom Encoder Options:");
+                ui.label(tr(lang, "Custom Encoder Options:"));
                 ui.add(
                     egui::TextEdit::singleline(&mut adv.custom_x264_opts)
                         .desired_width(280.0)
@@ -2224,22 +2365,27 @@ fn render_advanced_streaming_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
 
 /// Advanced Output Sub-tab 2: Recording (Standard and Custom Output FFmpeg).
 fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConfig) {
+    let lang = active_language(ui.ctx());
     let adv = &mut profile.advanced_output;
 
     ui.horizontal(|ui| {
-        ui.label("Type:");
+        ui.label(tr(lang, "Type:"));
         egui::ComboBox::from_id_salt("settings_adv_rec_type")
             .selected_text(match adv.rec_type {
-                AdvancedRecType::Standard => "Standard",
-                AdvancedRecType::CustomFfmpeg => "Custom Output (FFmpeg)",
+                AdvancedRecType::Standard => tr(lang, "Standard"),
+                AdvancedRecType::CustomFfmpeg => tr(lang, "Custom Output (FFmpeg)"),
             })
             .width(220.0)
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut adv.rec_type, AdvancedRecType::Standard, "Standard");
+                ui.selectable_value(
+                    &mut adv.rec_type,
+                    AdvancedRecType::Standard,
+                    tr(lang, "Standard"),
+                );
                 ui.selectable_value(
                     &mut adv.rec_type,
                     AdvancedRecType::CustomFfmpeg,
-                    "Custom Output (FFmpeg)",
+                    tr(lang, "Custom Output (FFmpeg)"),
                 );
             });
     });
@@ -2253,14 +2399,14 @@ fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                     .num_columns(2)
                     .spacing([14.0, 6.0])
                     .show(ui, |ui| {
-                        ui.label("Recording Path:");
+                        ui.label(tr(lang, "Recording Path:"));
                         ui.horizontal(|ui| {
                             ui.add(
                                 egui::TextEdit::singleline(&mut adv.record_path)
                                     .desired_width(250.0)
-                                    .hint_text("Default recordings directory"),
+                                    .hint_text(tr(lang, "Default recordings directory")),
                             );
-                            if ui.button("Browse...").clicked() {
+                            if ui.button(tr(lang, "Browse...")).clicked() {
                                 if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                                     adv.record_path = dir.display().to_string();
                                 }
@@ -2271,30 +2417,30 @@ fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                         ui.label("");
                         ui.checkbox(
                             &mut adv.filename_without_space,
-                            "Generate File Name without Space",
+                            tr(lang, "Generate File Name without Space"),
                         );
                         ui.end_row();
 
-                        ui.label("Recording Format:");
+                        ui.label(tr(lang, "Recording Format:"));
                         egui::ComboBox::from_id_salt("settings_adv_rec_format")
-                            .selected_text(recording_format_label(&adv.record_format))
+                            .selected_text(tr(lang, recording_format_label(&adv.record_format)))
                             .width(260.0)
                             .show_ui(ui, |ui| {
                                 for &(id, label) in ADVANCED_RECORDING_FORMATS {
                                     ui.selectable_value(
                                         &mut adv.record_format,
                                         id.to_owned(),
-                                        label,
+                                        tr(lang, label),
                                     );
                                 }
                             });
                         ui.end_row();
 
-                        ui.label("Audio Track:");
+                        ui.label(tr(lang, "Audio Track:"));
                         render_track_bitmask_checkboxes(ui, &mut adv.record_tracks_mask);
                         ui.end_row();
 
-                        ui.label("Video Encoder:");
+                        ui.label(tr(lang, "Video Encoder:"));
                         let rec_venc_label = if adv.rec_video_encoder == "Use stream encoder" {
                             "Use stream encoder"
                         } else {
@@ -2304,13 +2450,13 @@ fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                                 .map_or(adv.rec_video_encoder.as_str(), |(_, l)| *l)
                         };
                         egui::ComboBox::from_id_salt("settings_adv_rec_venc")
-                            .selected_text(rec_venc_label)
+                            .selected_text(tr(lang, rec_venc_label))
                             .width(260.0)
                             .show_ui(ui, |ui| {
                                 ui.selectable_value(
                                     &mut adv.rec_video_encoder,
                                     "Use stream encoder".to_owned(),
-                                    "Use stream encoder",
+                                    tr(lang, "Use stream encoder"),
                                 );
                                 for &(id, label) in ADV_VIDEO_ENCODERS {
                                     ui.selectable_value(
@@ -2322,7 +2468,7 @@ fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                             });
                         ui.end_row();
 
-                        ui.label("Audio Encoder:");
+                        ui.label(tr(lang, "Audio Encoder:"));
                         let rec_aenc_label = ADV_AUDIO_ENCODERS
                             .iter()
                             .find(|(id, _)| *id == adv.rec_audio_encoder)
@@ -2341,7 +2487,7 @@ fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                             });
                         ui.end_row();
 
-                        ui.checkbox(&mut adv.rec_rescale_enabled, "Rescale Output:");
+                        ui.checkbox(&mut adv.rec_rescale_enabled, tr(lang, "Rescale Output:"));
                         ui.add_enabled_ui(adv.rec_rescale_enabled, |ui| {
                             ui.horizontal(|ui| {
                                 let filters = [
@@ -2355,14 +2501,14 @@ fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                                     .find(|(st, _)| *st == adv.rec_rescale_filter)
                                     .map_or("Bicubic", |(_, l)| *l);
                                 egui::ComboBox::from_id_salt("settings_adv_rec_rescale_filter")
-                                    .selected_text(flt_lbl)
+                                    .selected_text(tr(lang, flt_lbl))
                                     .width(100.0)
                                     .show_ui(ui, |ui| {
                                         for (st, lbl) in filters {
                                             ui.selectable_value(
                                                 &mut adv.rec_rescale_filter,
                                                 st,
-                                                lbl,
+                                                tr(lang, lbl),
                                             );
                                         }
                                     });
@@ -2382,7 +2528,7 @@ fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                         });
                         ui.end_row();
 
-                        ui.label("Custom Muxer Settings:");
+                        ui.label(tr(lang, "Custom Muxer Settings:"));
                         ui.add(
                             egui::TextEdit::singleline(&mut adv.custom_muxer_settings)
                                 .desired_width(260.0)
@@ -2395,15 +2541,26 @@ fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
             ui.add_space(8.0);
 
             section_card(ui, "Automatic File Splitting", |ui| {
-                ui.checkbox(&mut adv.split_enabled, "Enable Automatic File Splitting");
+                ui.checkbox(
+                    &mut adv.split_enabled,
+                    tr(lang, "Enable Automatic File Splitting"),
+                );
                 ui.add_enabled_ui(adv.split_enabled, |ui| {
                     ui.horizontal(|ui| {
-                        ui.radio_value(&mut adv.split_mode, SplitFileMode::Time, "Split by time");
-                        ui.radio_value(&mut adv.split_mode, SplitFileMode::Size, "Split by size");
+                        ui.radio_value(
+                            &mut adv.split_mode,
+                            SplitFileMode::Time,
+                            tr(lang, "Split by time"),
+                        );
+                        ui.radio_value(
+                            &mut adv.split_mode,
+                            SplitFileMode::Size,
+                            tr(lang, "Split by size"),
+                        );
                         ui.radio_value(
                             &mut adv.split_mode,
                             SplitFileMode::Manual,
-                            "Split manually only",
+                            tr(lang, "Split manually only"),
                         );
                     });
 
@@ -2412,7 +2569,7 @@ fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                         SplitFileMode::Time => {
                             let secs = adv.split_time_secs.get_or_insert(900);
                             ui.horizontal(|ui| {
-                                ui.label("Split Time:");
+                                ui.label(tr(lang, "Split Time:"));
                                 ui.add(
                                     egui::DragValue::new(secs)
                                         .speed(10)
@@ -2424,7 +2581,7 @@ fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                         SplitFileMode::Size => {
                             let mb = adv.split_size_mb.get_or_insert(2048);
                             ui.horizontal(|ui| {
-                                ui.label("Split Size:");
+                                ui.label(tr(lang, "Split Size:"));
                                 ui.add(
                                     egui::DragValue::new(mb)
                                         .speed(64)
@@ -2435,9 +2592,10 @@ fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                         }
                         SplitFileMode::Manual => {
                             ui.label(
-                                RichText::new(
+                                RichText::new(tr(
+                                    lang,
                                     "Recording splits only when triggered manually via hotkey or Controls.",
-                                )
+                                ))
                                 .small()
                                 .color(TEXT_MUTED),
                             );
@@ -2453,9 +2611,12 @@ fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
             section_card(ui, "Encoder Settings", |ui| {
                 if !uses_own_encoder {
                     ui.label(
-                        RichText::new("Using the Streaming tab video encoder configuration.")
-                            .small()
-                            .color(TEXT_MUTED),
+                        RichText::new(tr(
+                            lang,
+                            "Using the Streaming tab video encoder configuration.",
+                        ))
+                        .small()
+                        .color(TEXT_MUTED),
                     );
                 }
                 ui.add_enabled_ui(uses_own_encoder, |ui| {
@@ -2463,23 +2624,23 @@ fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                         .num_columns(2)
                         .spacing([14.0, 6.0])
                         .show(ui, |ui| {
-                            ui.label("Rate Control:");
+                            ui.label(tr(lang, "Rate Control:"));
                             egui::ComboBox::from_id_salt("settings_adv_rec_rc")
-                                .selected_text(&adv.rec_rate_control)
+                                .selected_text(tr(lang, &adv.rec_rate_control))
                                 .width(200.0)
                                 .show_ui(ui, |ui| {
                                     for &rc in RATE_CONTROL_MODES {
                                         ui.selectable_value(
                                             &mut adv.rec_rate_control,
                                             rc.to_owned(),
-                                            rc,
+                                            tr(lang, rc),
                                         );
                                     }
                                 });
                             ui.end_row();
 
                             if adv.rec_rate_control == "CQP" || adv.rec_rate_control == "CRF" {
-                                ui.label("CQ / CRF Level:");
+                                ui.label(tr(lang, "CQ / CRF Level:"));
                                 ui.add(
                                     egui::DragValue::new(&mut adv.rec_cq_level)
                                         .speed(1)
@@ -2487,7 +2648,7 @@ fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                                 );
                                 ui.end_row();
                             } else if adv.rec_rate_control != "Lossless" {
-                                ui.label("Bitrate:");
+                                ui.label(tr(lang, "Bitrate:"));
                                 ui.add(
                                     egui::DragValue::new(&mut adv.rec_bitrate_kbps)
                                         .speed(100)
@@ -2497,7 +2658,7 @@ fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                                 ui.end_row();
 
                                 if adv.rec_rate_control == "VBR" {
-                                    ui.label("Max Bitrate:");
+                                    ui.label(tr(lang, "Max Bitrate:"));
                                     ui.add(
                                         egui::DragValue::new(&mut adv.rec_max_bitrate_kbps)
                                             .speed(100)
@@ -2508,7 +2669,7 @@ fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                                 }
                             }
 
-                            ui.label("Keyframe Interval (0=auto):");
+                            ui.label(tr(lang, "Keyframe Interval (0=auto):"));
                             ui.add(
                                 egui::DragValue::new(&mut adv.rec_keyint_sec)
                                     .speed(1)
@@ -2518,84 +2679,87 @@ fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                             ui.end_row();
 
                             if rec_is_nvenc {
-                                ui.label("Preset:");
+                                ui.label(tr(lang, "Preset:"));
                                 let preset_lbl = NVENC_PRESETS
                                     .iter()
                                     .find(|(id, _)| id.eq_ignore_ascii_case(&adv.rec_preset))
                                     .map_or(adv.rec_preset.as_str(), |(_, l)| *l);
                                 egui::ComboBox::from_id_salt("settings_adv_rec_nvenc_preset")
-                                    .selected_text(preset_lbl)
+                                    .selected_text(tr(lang, preset_lbl))
                                     .width(240.0)
                                     .show_ui(ui, |ui| {
                                         for &(id, label) in NVENC_PRESETS {
                                             ui.selectable_value(
                                                 &mut adv.rec_preset,
                                                 id.to_owned(),
-                                                label,
+                                                tr(lang, label),
                                             );
                                         }
                                     });
                                 ui.end_row();
 
-                                ui.label("Tuning:");
+                                ui.label(tr(lang, "Tuning:"));
                                 let tune_lbl = NVENC_TUNINGS
                                     .iter()
                                     .find(|(id, _)| id.eq_ignore_ascii_case(&adv.rec_tune))
                                     .map_or("High Quality", |(_, l)| *l);
                                 egui::ComboBox::from_id_salt("settings_adv_rec_nvenc_tune")
-                                    .selected_text(tune_lbl)
+                                    .selected_text(tr(lang, tune_lbl))
                                     .width(240.0)
                                     .show_ui(ui, |ui| {
                                         for &(id, label) in NVENC_TUNINGS {
                                             ui.selectable_value(
                                                 &mut adv.rec_tune,
                                                 id.to_owned(),
-                                                label,
+                                                tr(lang, label),
                                             );
                                         }
                                     });
                                 ui.end_row();
 
-                                ui.label("Multipass Mode:");
+                                ui.label(tr(lang, "Multipass Mode:"));
                                 let mp_lbl = NVENC_MULTIPASS_MODES
                                     .iter()
                                     .find(|(id, _)| id.eq_ignore_ascii_case(&adv.rec_multipass))
                                     .map_or("Two Passes (Quarter Resolution)", |(_, l)| *l);
                                 egui::ComboBox::from_id_salt("settings_adv_rec_nvenc_multipass")
-                                    .selected_text(mp_lbl)
+                                    .selected_text(tr(lang, mp_lbl))
                                     .width(240.0)
                                     .show_ui(ui, |ui| {
                                         for &(id, label) in NVENC_MULTIPASS_MODES {
                                             ui.selectable_value(
                                                 &mut adv.rec_multipass,
                                                 id.to_owned(),
-                                                label,
+                                                tr(lang, label),
                                             );
                                         }
                                     });
                                 ui.end_row();
 
-                                ui.label("Profile:");
+                                ui.label(tr(lang, "Profile:"));
                                 egui::ComboBox::from_id_salt("settings_adv_rec_profile")
-                                    .selected_text(&adv.rec_profile)
+                                    .selected_text(tr(lang, &adv.rec_profile))
                                     .width(180.0)
                                     .show_ui(ui, |ui| {
                                         for &prof in VIDEO_PROFILES {
                                             ui.selectable_value(
                                                 &mut adv.rec_profile,
                                                 prof.to_owned(),
-                                                prof,
+                                                tr(lang, prof),
                                             );
                                         }
                                     });
                                 ui.end_row();
 
                                 ui.label("");
-                                ui.checkbox(&mut adv.rec_lookahead, "Look-ahead");
+                                ui.checkbox(&mut adv.rec_lookahead, tr(lang, "Look-ahead"));
                                 ui.end_row();
 
                                 ui.label("");
-                                ui.checkbox(&mut adv.rec_psycho_aq, "Adaptive Quantization");
+                                ui.checkbox(
+                                    &mut adv.rec_psycho_aq,
+                                    tr(lang, "Adaptive Quantization"),
+                                );
                                 ui.end_row();
 
                                 ui.label("GPU:");
@@ -2606,7 +2770,7 @@ fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                                 );
                                 ui.end_row();
 
-                                ui.label("Max B-frames:");
+                                ui.label(tr(lang, "Max B-frames:"));
                                 ui.add(
                                     egui::DragValue::new(&mut adv.rec_max_b_frames)
                                         .speed(1)
@@ -2614,7 +2778,7 @@ fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                                 );
                                 ui.end_row();
                             } else {
-                                ui.label("Preset:");
+                                ui.label(tr(lang, "Preset:"));
                                 egui::ComboBox::from_id_salt("settings_adv_rec_preset")
                                     .selected_text(&adv.rec_preset)
                                     .width(180.0)
@@ -2629,38 +2793,38 @@ fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                                     });
                                 ui.end_row();
 
-                                ui.label("Profile:");
+                                ui.label(tr(lang, "Profile:"));
                                 egui::ComboBox::from_id_salt("settings_adv_rec_profile")
-                                    .selected_text(&adv.rec_profile)
+                                    .selected_text(tr(lang, &adv.rec_profile))
                                     .width(180.0)
                                     .show_ui(ui, |ui| {
                                         for &prof in VIDEO_PROFILES {
                                             ui.selectable_value(
                                                 &mut adv.rec_profile,
                                                 prof.to_owned(),
-                                                prof,
+                                                tr(lang, prof),
                                             );
                                         }
                                     });
                                 ui.end_row();
 
-                                ui.label("Tune:");
+                                ui.label(tr(lang, "Tune:"));
                                 egui::ComboBox::from_id_salt("settings_adv_rec_tune")
-                                    .selected_text(&adv.rec_tune)
+                                    .selected_text(tr(lang, &adv.rec_tune))
                                     .width(180.0)
                                     .show_ui(ui, |ui| {
                                         for &tune in VIDEO_TUNES {
                                             ui.selectable_value(
                                                 &mut adv.rec_tune,
                                                 tune.to_owned(),
-                                                tune,
+                                                tr(lang, tune),
                                             );
                                         }
                                     });
                                 ui.end_row();
                             }
 
-                            ui.label("Custom Encoder Options:");
+                            ui.label(tr(lang, "Custom Encoder Options:"));
                             ui.add(
                                 egui::TextEdit::singleline(&mut adv.rec_custom_opts)
                                     .desired_width(260.0),
@@ -2676,40 +2840,40 @@ fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                     .num_columns(2)
                     .spacing([14.0, 6.0])
                     .show(ui, |ui| {
-                        ui.label("FFmpeg Output Type:");
+                        ui.label(tr(lang, "FFmpeg Output Type:"));
                         egui::ComboBox::from_id_salt("settings_adv_ffmpeg_type")
                             .selected_text(if adv.ffmpeg_output_to_file {
-                                "Output to File"
+                                tr(lang, "Output to File")
                             } else {
-                                "Output to URL"
+                                tr(lang, "Output to URL")
                             })
                             .width(200.0)
                             .show_ui(ui, |ui| {
                                 ui.selectable_value(
                                     &mut adv.ffmpeg_output_to_file,
                                     true,
-                                    "Output to File",
+                                    tr(lang, "Output to File"),
                                 );
                                 ui.selectable_value(
                                     &mut adv.ffmpeg_output_to_file,
                                     false,
-                                    "Output to URL",
+                                    tr(lang, "Output to URL"),
                                 );
                             });
                         ui.end_row();
 
                         ui.label(if adv.ffmpeg_output_to_file {
-                            "File Path:"
+                            tr(lang, "File Path:")
                         } else {
-                            "File Path or URL:"
+                            tr(lang, "File Path or URL:")
                         });
                         ui.horizontal(|ui| {
                             ui.add(
                                 egui::TextEdit::singleline(&mut adv.ffmpeg_url)
                                     .desired_width(260.0)
-                                    .hint_text("Output folder or udp:// / rtmp:// URL"),
+                                    .hint_text(tr(lang, "Output folder or udp:// / rtmp:// URL")),
                             );
-                            if ui.button("Browse...").clicked() {
+                            if ui.button(tr(lang, "Browse...")).clicked() {
                                 if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                                     adv.ffmpeg_url = dir.display().to_string();
                                 }
@@ -2717,7 +2881,7 @@ fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                         });
                         ui.end_row();
 
-                        ui.label("Container Format:");
+                        ui.label(tr(lang, "Container Format:"));
                         egui::ComboBox::from_id_salt("settings_adv_ffmpeg_format")
                             .selected_text(&adv.ffmpeg_format)
                             .width(180.0)
@@ -2732,14 +2896,14 @@ fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                             });
                         ui.end_row();
 
-                        ui.label("Muxer Settings (if any):");
+                        ui.label(tr(lang, "Muxer Settings (if any):"));
                         ui.add(
                             egui::TextEdit::singleline(&mut adv.custom_muxer_settings)
                                 .desired_width(260.0),
                         );
                         ui.end_row();
 
-                        ui.label("Video Bitrate:");
+                        ui.label(tr(lang, "Video Bitrate:"));
                         ui.add(
                             egui::DragValue::new(&mut adv.ffmpeg_video_bitrate_kbps)
                                 .speed(100)
@@ -2748,7 +2912,7 @@ fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                         );
                         ui.end_row();
 
-                        ui.label("Keyframe interval (frames):");
+                        ui.label(tr(lang, "Keyframe interval (frames):"));
                         ui.add(
                             egui::DragValue::new(&mut adv.ffmpeg_gop_size)
                                 .speed(10)
@@ -2756,7 +2920,7 @@ fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                         );
                         ui.end_row();
 
-                        ui.checkbox(&mut adv.ffmpeg_rescale_enabled, "Rescale Output:");
+                        ui.checkbox(&mut adv.ffmpeg_rescale_enabled, tr(lang, "Rescale Output:"));
                         ui.add_enabled_ui(adv.ffmpeg_rescale_enabled, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label("W:");
@@ -2775,22 +2939,25 @@ fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                         });
                         ui.end_row();
 
-                        ui.label("Video Encoder:");
+                        ui.label(tr(lang, "Video Encoder:"));
                         ui.add(
                             egui::TextEdit::singleline(&mut adv.ffmpeg_video_encoder)
                                 .desired_width(260.0)
-                                .hint_text("Default (e.g. hevc_nvenc, h264_nvenc, libx264)"),
+                                .hint_text(tr(
+                                    lang,
+                                    "Default (e.g. hevc_nvenc, h264_nvenc, libx264)",
+                                )),
                         );
                         ui.end_row();
 
-                        ui.label("Video Encoder Settings:");
+                        ui.label(tr(lang, "Video Encoder Settings:"));
                         ui.add(
                             egui::TextEdit::singleline(&mut adv.ffmpeg_video_encoder_settings)
                                 .desired_width(260.0),
                         );
                         ui.end_row();
 
-                        ui.label("Audio Bitrate:");
+                        ui.label(tr(lang, "Audio Bitrate:"));
                         ui.add(
                             egui::DragValue::new(&mut adv.ffmpeg_audio_bitrate_kbps)
                                 .speed(16)
@@ -2799,19 +2966,19 @@ fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
                         );
                         ui.end_row();
 
-                        ui.label("Audio Tracks:");
+                        ui.label(tr(lang, "Audio Tracks:"));
                         render_track_bitmask_checkboxes(ui, &mut adv.record_tracks_mask);
                         ui.end_row();
 
-                        ui.label("Audio Encoder:");
+                        ui.label(tr(lang, "Audio Encoder:"));
                         ui.add(
                             egui::TextEdit::singleline(&mut adv.ffmpeg_audio_encoder)
                                 .desired_width(260.0)
-                                .hint_text("Default (e.g. aac, libopus, pcm_s16le)"),
+                                .hint_text(tr(lang, "Default (e.g. aac, libopus, pcm_s16le)")),
                         );
                         ui.end_row();
 
-                        ui.label("Audio Encoder Settings:");
+                        ui.label(tr(lang, "Audio Encoder Settings:"));
                         ui.add(
                             egui::TextEdit::singleline(&mut adv.ffmpeg_audio_encoder_settings)
                                 .desired_width(260.0),
@@ -2825,19 +2992,24 @@ fn render_advanced_recording_subtab(ui: &mut egui::Ui, profile: &mut ProfileConf
 
 /// Advanced Output Sub-tab 3: Audio (6 tracks with bitrate and custom track name).
 fn render_advanced_audio_subtab(ui: &mut egui::Ui, profile: &mut ProfileConfig) {
+    let lang = active_language(ui.ctx());
     section_card(ui, "Per-Track Audio Bitrates & Names", |ui| {
         egui::Grid::new("settings_adv_per_track_grid")
             .num_columns(3)
             .striped(true)
             .spacing([12.0, 6.0])
             .show(ui, |ui| {
-                ui.strong("Track");
-                ui.strong("Audio Bitrate");
-                ui.strong("Track Name");
+                ui.strong(tr(lang, "Track"));
+                ui.strong(tr(lang, "Audio Bitrate"));
+                ui.strong(tr(lang, "Track Name"));
                 ui.end_row();
 
                 for idx in 0..6usize {
-                    ui.label(format!("Track {}", idx + 1));
+                    ui.label(if lang.is_zh() {
+                        format!("音轨 {}", idx + 1)
+                    } else {
+                        format!("Track {}", idx + 1)
+                    });
                     egui::ComboBox::from_id_salt(format!("adv_track_bitrate_{idx}"))
                         .selected_text(format!(
                             "{} Kbps",
@@ -2864,15 +3036,16 @@ fn render_advanced_audio_subtab(ui: &mut egui::Ui, profile: &mut ProfileConfig) 
 
 /// Advanced Output Sub-tab 4: Replay Buffer.
 fn render_advanced_replay_subtab(ui: &mut egui::Ui, profile: &mut ProfileConfig) {
+    let lang = active_language(ui.ctx());
     let adv = &mut profile.advanced_output;
     section_card(ui, "Replay Buffer", |ui| {
-        ui.checkbox(&mut adv.replay_buffer_enabled, "Enable Replay Buffer");
+        ui.checkbox(&mut adv.replay_buffer_enabled, tr(lang, "Enable Replay Buffer"));
         ui.add_enabled_ui(adv.replay_buffer_enabled, |ui| {
             egui::Grid::new("settings_adv_replay_grid")
                 .num_columns(2)
                 .spacing([14.0, 6.0])
                 .show(ui, |ui| {
-                    ui.label("Maximum Replay Time:");
+                    ui.label(tr(lang, "Maximum Replay Time:"));
                     ui.add(
                         egui::DragValue::new(&mut adv.replay_buffer_secs)
                             .speed(1)
@@ -2881,7 +3054,7 @@ fn render_advanced_replay_subtab(ui: &mut egui::Ui, profile: &mut ProfileConfig)
                     );
                     ui.end_row();
 
-                    ui.label("Maximum Memory:");
+                    ui.label(tr(lang, "Maximum Memory:"));
                     ui.add(
                         egui::DragValue::new(&mut adv.replay_buffer_max_mb)
                             .speed(16)
@@ -2890,14 +3063,14 @@ fn render_advanced_replay_subtab(ui: &mut egui::Ui, profile: &mut ProfileConfig)
                     );
                     ui.end_row();
 
-                    ui.label("Filename Prefix:");
+                    ui.label(tr(lang, "Filename Prefix:"));
                     ui.add(
                         egui::TextEdit::singleline(&mut adv.replay_buffer_prefix)
                             .desired_width(220.0),
                     );
                     ui.end_row();
 
-                    ui.label("Filename Suffix:");
+                    ui.label(tr(lang, "Filename Suffix:"));
                     ui.add(
                         egui::TextEdit::singleline(&mut adv.replay_buffer_suffix)
                             .desired_width(220.0),
@@ -2928,14 +3101,17 @@ fn render_audio_device_combo(
     devices: &[CaptureTarget],
     allow_disabled: bool,
 ) -> Option<String> {
+    let lang = active_language(ui.ctx());
     let mut selected_display_name: Option<String> = None;
 
     let current_label: String = if selected_id.eq_ignore_ascii_case("disabled") {
-        "Disabled".to_owned()
+        tr(lang, "Disabled").to_owned()
     } else if selected_id.is_empty() || selected_id.eq_ignore_ascii_case("default") {
-        "Default".to_owned()
+        tr(lang, "Default").to_owned()
     } else if let Some(dev) = devices.iter().find(|d| d.id.as_str() == selected_id) {
-        dev.display_name.clone()
+        tr_target_label(lang, &dev.display_name)
+    } else if lang.is_zh() {
+        format!("{selected_id}（已保存 / 离线）")
     } else {
         format!("{selected_id} (Saved / Offline)")
     };
@@ -2946,20 +3122,24 @@ fn render_audio_device_combo(
         .show_ui(ui, |ui| {
             if allow_disabled
                 && ui
-                    .selectable_value(selected_id, "disabled".to_owned(), "Disabled")
+                    .selectable_value(selected_id, "disabled".to_owned(), tr(lang, "Disabled"))
                     .changed()
             {
                 selected_display_name = Some("Disabled".to_owned());
             }
             if ui
-                .selectable_value(selected_id, "default".to_owned(), "Default")
+                .selectable_value(selected_id, "default".to_owned(), tr(lang, "Default"))
                 .changed()
             {
                 selected_display_name = Some("Default".to_owned());
             }
             for dev in devices {
                 if ui
-                    .selectable_value(selected_id, dev.id.as_str().to_owned(), &dev.display_name)
+                    .selectable_value(
+                        selected_id,
+                        dev.id.as_str().to_owned(),
+                        tr_target_label(lang, &dev.display_name),
+                    )
                     .changed()
                 {
                     selected_display_name = Some(dev.display_name.clone());
@@ -2971,7 +3151,11 @@ fn render_audio_device_combo(
                 || devices.iter().any(|d| d.id.as_str() == selected_id);
             if !is_known {
                 let preserved = selected_id.clone();
-                let label = format!("{preserved} (Saved / Offline)");
+                let label = if lang.is_zh() {
+                    format!("{preserved}（已保存 / 离线）")
+                } else {
+                    format!("{preserved} (Saved / Offline)")
+                };
                 ui.selectable_value(selected_id, preserved, label);
             }
         });
@@ -2987,12 +3171,13 @@ fn render_audio_tab(
     input_devices: &mut Vec<CaptureTarget>,
     runtime: &StudioRuntime,
 ) {
+    let lang = active_language(ui.ctx());
     section_card(ui, "General", |ui| {
         egui::Grid::new("settings_audio_grid")
             .num_columns(2)
             .spacing([14.0, 8.0])
             .show(ui, |ui| {
-                ui.label("Sample Rate:");
+                ui.label(tr(lang, "Sample Rate:"));
                 let sr_label = match profile.audio.sample_rate {
                     44_100 => "44.1 kHz".to_owned(),
                     48_000 => "48 kHz".to_owned(),
@@ -3007,7 +3192,7 @@ fn render_audio_tab(
                     });
                 ui.end_row();
 
-                ui.label("Channels:");
+                ui.label(tr(lang, "Channels:"));
                 let layouts = [
                     SpeakerLayout::Mono,
                     SpeakerLayout::Stereo,
@@ -3018,15 +3203,16 @@ fn render_audio_tab(
                     SpeakerLayout::Surround7_1,
                 ];
                 egui::ComboBox::from_id_salt("settings_audio_speakers")
-                    .selected_text(profile.audio.speakers.label())
+                    .selected_text(tr(lang, profile.audio.speakers.label()))
                     .width(220.0)
                     .show_ui(ui, |ui| {
                         for layout in layouts {
-                            ui.selectable_value(
-                                &mut profile.audio.speakers,
-                                layout,
-                                format!("{} ({} ch)", layout.label(), layout.channels()),
-                            );
+                            let disp = if lang.is_zh() {
+                                format!("{}（{} 声道）", tr(lang, layout.label()), layout.channels())
+                            } else {
+                                format!("{} ({} ch)", layout.label(), layout.channels())
+                            };
+                            ui.selectable_value(&mut profile.audio.speakers, layout, disp);
                         }
                     });
                 ui.end_row();
@@ -3037,16 +3223,24 @@ fn render_audio_tab(
 
     section_card(ui, "Global Audio Devices", |ui| {
         ui.horizontal(|ui| {
-            if ui.small_button("Refresh Devices").clicked() {
+            if ui.small_button(tr(lang, "Refresh Devices")).clicked() {
                 *output_devices = runtime.list_capture_targets(CaptureKind::AudioOutput);
                 *input_devices = runtime.list_capture_targets(CaptureKind::AudioInput);
             }
             ui.label(
-                RichText::new(format!(
-                    "{} playback, {} capture devices detected",
-                    output_devices.len(),
-                    input_devices.len()
-                ))
+                RichText::new(if lang.is_zh() {
+                    format!(
+                        "已检测到 {} 个播放设备，{} 个采集设备",
+                        output_devices.len(),
+                        input_devices.len()
+                    )
+                } else {
+                    format!(
+                        "{} playback, {} capture devices detected",
+                        output_devices.len(),
+                        input_devices.len()
+                    )
+                })
                 .small()
                 .color(TEXT_MUTED),
             );
@@ -3058,7 +3252,7 @@ fn render_audio_tab(
             .num_columns(2)
             .spacing([14.0, 6.0])
             .show(ui, |ui| {
-                ui.label("Desktop Audio:");
+                ui.label(tr(lang, "Desktop Audio:"));
                 render_audio_device_combo(
                     ui,
                     "audio_desktop_1",
@@ -3068,7 +3262,7 @@ fn render_audio_tab(
                 );
                 ui.end_row();
 
-                ui.label("Desktop Audio 2:");
+                ui.label(tr(lang, "Desktop Audio 2:"));
                 render_audio_device_combo(
                     ui,
                     "audio_desktop_2",
@@ -3078,7 +3272,7 @@ fn render_audio_tab(
                 );
                 ui.end_row();
 
-                ui.label("Mic/Auxiliary Audio:");
+                ui.label(tr(lang, "Mic/Auxiliary Audio:"));
                 render_audio_device_combo(
                     ui,
                     "audio_mic_1",
@@ -3088,7 +3282,7 @@ fn render_audio_tab(
                 );
                 ui.end_row();
 
-                ui.label("Mic/Auxiliary Audio 2:");
+                ui.label(tr(lang, "Mic/Auxiliary Audio 2:"));
                 render_audio_device_combo(
                     ui,
                     "audio_mic_2",
@@ -3098,7 +3292,7 @@ fn render_audio_tab(
                 );
                 ui.end_row();
 
-                ui.label("Mic/Auxiliary Audio 3:");
+                ui.label(tr(lang, "Mic/Auxiliary Audio 3:"));
                 render_audio_device_combo(
                     ui,
                     "audio_mic_3",
@@ -3108,7 +3302,7 @@ fn render_audio_tab(
                 );
                 ui.end_row();
 
-                ui.label("Mic/Auxiliary Audio 4:");
+                ui.label(tr(lang, "Mic/Auxiliary Audio 4:"));
                 render_audio_device_combo(
                     ui,
                     "audio_mic_4",
@@ -3128,7 +3322,7 @@ fn render_audio_tab(
             .num_columns(2)
             .spacing([14.0, 6.0])
             .show(ui, |ui| {
-                ui.label("Decay Rate:");
+                ui.label(tr(lang, "Decay Rate:"));
                 let decay_opts = [
                     (MeterDecayRate::Fast, "Fast (23.53 dB/s)"),
                     (MeterDecayRate::Medium, "Medium (11.76 dB/s)"),
@@ -3139,16 +3333,20 @@ fn render_audio_tab(
                     .find(|(r, _)| *r == dev_cfg.meter_decay_rate)
                     .map_or("Fast (23.53 dB/s)", |(_, l)| *l);
                 egui::ComboBox::from_id_salt("settings_audio_decay_rate")
-                    .selected_text(decay_lbl)
+                    .selected_text(tr(lang, decay_lbl))
                     .width(240.0)
                     .show_ui(ui, |ui| {
                         for (rate, label) in decay_opts {
-                            ui.selectable_value(&mut dev_cfg.meter_decay_rate, rate, label);
+                            ui.selectable_value(
+                                &mut dev_cfg.meter_decay_rate,
+                                rate,
+                                tr(lang, label),
+                            );
                         }
                     });
                 ui.end_row();
 
-                ui.label("Peak Meter Type:");
+                ui.label(tr(lang, "Peak Meter Type:"));
                 let peak_opts = [
                     (PeakMeterType::SamplePeak, "Sample Peak"),
                     (PeakMeterType::TruePeak, "True Peak (Higher CPU)"),
@@ -3158,11 +3356,11 @@ fn render_audio_tab(
                     .find(|(p, _)| *p == dev_cfg.peak_meter_type)
                     .map_or("Sample Peak", |(_, l)| *l);
                 egui::ComboBox::from_id_salt("settings_audio_peak_type")
-                    .selected_text(peak_lbl)
+                    .selected_text(tr(lang, peak_lbl))
                     .width(240.0)
                     .show_ui(ui, |ui| {
                         for (pt, label) in peak_opts {
-                            ui.selectable_value(&mut dev_cfg.peak_meter_type, pt, label);
+                            ui.selectable_value(&mut dev_cfg.peak_meter_type, pt, tr(lang, label));
                         }
                     });
                 ui.end_row();
@@ -3177,7 +3375,7 @@ fn render_audio_tab(
             .num_columns(2)
             .spacing([14.0, 6.0])
             .show(ui, |ui| {
-                ui.label("Monitoring Device:");
+                ui.label(tr(lang, "Monitoring Device:"));
                 if let Some(new_name) = render_audio_device_combo(
                     ui,
                     "audio_monitoring_device",
@@ -3192,26 +3390,40 @@ fn render_audio_tab(
         ui.add_space(4.0);
         ui.checkbox(
             &mut dev_cfg.disable_audio_ducking,
-            "Disable Windows audio ducking",
+            tr(lang, "Disable Windows audio ducking"),
         );
         ui.checkbox(
             &mut dev_cfg.low_latency_buffering,
-            "Low Latency Audio Buffering Mode",
+            tr(lang, "Low Latency Audio Buffering Mode"),
         );
     });
 }
 
 /// Tab 6: Video canvas, output scaling, aspect ratio, downscale filter, and Common/Integer/Fractional FPS.
 fn render_video_tab(ui: &mut egui::Ui, profile: &mut ProfileConfig) {
+    let lang = active_language(ui.ctx());
+    let format_res_display = |w: u32, h: u32| -> String {
+        let raw = resolution_label(w, h);
+        if lang.is_zh() {
+            if let Some(rest) = raw.strip_prefix("Custom ") {
+                format!("自定义 {rest}")
+            } else {
+                tr(lang, &raw).to_owned()
+            }
+        } else {
+            raw
+        }
+    };
+
     section_card(ui, "Video Resolution & Frame Rate", |ui| {
         egui::Grid::new("settings_video_grid")
             .num_columns(2)
             .spacing([14.0, 8.0])
             .show(ui, |ui| {
-                ui.label("Base (Canvas) Resolution:");
+                ui.label(tr(lang, "Base (Canvas) Resolution:"));
                 ui.vertical(|ui| {
                     let current =
-                        resolution_label(profile.video.base_width, profile.video.base_height);
+                        format_res_display(profile.video.base_width, profile.video.base_height);
                     egui::ComboBox::from_id_salt("settings_video_base_res")
                         .selected_text(current)
                         .width(240.0)
@@ -3219,7 +3431,7 @@ fn render_video_tab(ui: &mut egui::Ui, profile: &mut ProfileConfig) {
                             for &(label, w, h) in RESOLUTION_PRESETS {
                                 let selected =
                                     profile.video.base_width == w && profile.video.base_height == h;
-                                if ui.selectable_label(selected, label).clicked() {
+                                if ui.selectable_label(selected, tr(lang, label)).clicked() {
                                     profile.video.base_width = w;
                                     profile.video.base_height = h;
                                 }
@@ -3241,18 +3453,22 @@ fn render_video_tab(ui: &mut egui::Ui, profile: &mut ProfileConfig) {
                         let ratio =
                             aspect_ratio_label(profile.video.base_width, profile.video.base_height);
                         ui.label(
-                            RichText::new(format!("Aspect Ratio: {ratio}"))
-                                .small()
-                                .color(TEXT_MUTED),
+                            RichText::new(if lang.is_zh() {
+                                format!("宽高比：{ratio}")
+                            } else {
+                                format!("Aspect Ratio: {ratio}")
+                            })
+                            .small()
+                            .color(TEXT_MUTED),
                         );
                     });
                 });
                 ui.end_row();
 
-                ui.label("Output (Scaled) Resolution:");
+                ui.label(tr(lang, "Output (Scaled) Resolution:"));
                 ui.vertical(|ui| {
                     let current =
-                        resolution_label(profile.video.output_width, profile.video.output_height);
+                        format_res_display(profile.video.output_width, profile.video.output_height);
                     egui::ComboBox::from_id_salt("settings_video_output_res")
                         .selected_text(current)
                         .width(240.0)
@@ -3260,7 +3476,7 @@ fn render_video_tab(ui: &mut egui::Ui, profile: &mut ProfileConfig) {
                             for &(label, w, h) in RESOLUTION_PRESETS {
                                 let selected = profile.video.output_width == w
                                     && profile.video.output_height == h;
-                                if ui.selectable_label(selected, label).clicked() {
+                                if ui.selectable_label(selected, tr(lang, label)).clicked() {
                                     profile.video.output_width = w;
                                     profile.video.output_height = h;
                                 }
@@ -3284,15 +3500,19 @@ fn render_video_tab(ui: &mut egui::Ui, profile: &mut ProfileConfig) {
                             profile.video.output_height,
                         );
                         ui.label(
-                            RichText::new(format!("Aspect Ratio: {ratio}"))
-                                .small()
-                                .color(TEXT_MUTED),
+                            RichText::new(if lang.is_zh() {
+                                format!("宽高比：{ratio}")
+                            } else {
+                                format!("Aspect Ratio: {ratio}")
+                            })
+                            .small()
+                            .color(TEXT_MUTED),
                         );
                     });
                 });
                 ui.end_row();
 
-                ui.label("Downscale Filter:");
+                ui.label(tr(lang, "Downscale Filter:"));
                 let filters = [
                     (ScaleType::Bilinear, "Bilinear (Fastest, blurry if scaling)"),
                     (ScaleType::Area, "Area (Weighted sum, 4/6/9 samples)"),
@@ -3304,11 +3524,11 @@ fn render_video_tab(ui: &mut egui::Ui, profile: &mut ProfileConfig) {
                     .find(|(st, _)| *st == profile.video.scale_type)
                     .map_or("Bicubic", |(_, l)| *l);
                 egui::ComboBox::from_id_salt("settings_video_scale_type")
-                    .selected_text(scale_label)
+                    .selected_text(tr(lang, scale_label))
                     .width(280.0)
                     .show_ui(ui, |ui| {
                         for (st, label) in filters {
-                            ui.selectable_value(&mut profile.video.scale_type, st, label);
+                            ui.selectable_value(&mut profile.video.scale_type, st, tr(lang, label));
                         }
                     });
                 ui.end_row();
@@ -3323,12 +3543,12 @@ fn render_video_tab(ui: &mut egui::Ui, profile: &mut ProfileConfig) {
                     .find(|(t, _)| *t == profile.video.fps_type)
                     .map_or("Common FPS Values", |(_, l)| *l);
                 egui::ComboBox::from_id_salt("settings_video_fps_type")
-                    .selected_text(fps_type_label)
+                    .selected_text(tr(lang, fps_type_label))
                     .width(175.0)
                     .show_ui(ui, |ui| {
                         for (ft, label) in fps_types {
                             if ui
-                                .selectable_value(&mut profile.video.fps_type, ft, label)
+                                .selectable_value(&mut profile.video.fps_type, ft, tr(lang, label))
                                 .changed()
                                 && ft == FpsType::Integer
                             {
@@ -3344,7 +3564,7 @@ fn render_video_tab(ui: &mut egui::Ui, profile: &mut ProfileConfig) {
                         let cur_fps =
                             common_fps_label(profile.video.fps_num, profile.video.fps_den);
                         egui::ComboBox::from_id_salt("settings_video_fps_common")
-                            .selected_text(cur_fps)
+                            .selected_text(tr(lang, &cur_fps))
                             .width(240.0)
                             .show_ui(ui, |ui| {
                                 for &(label, num, den) in COMMON_FPS_VALUES {
@@ -3378,13 +3598,13 @@ fn render_video_tab(ui: &mut egui::Ui, profile: &mut ProfileConfig) {
                     }
                     FpsType::Fractional => {
                         ui.horizontal(|ui| {
-                            ui.label("Num:");
+                            ui.label(tr(lang, "Num:"));
                             ui.add(
                                 egui::DragValue::new(&mut profile.video.fps_num)
                                     .speed(1)
                                     .range(1..=1_000_000),
                             );
-                            ui.label("Den:");
+                            ui.label(tr(lang, "Den:"));
                             ui.add(
                                 egui::DragValue::new(&mut profile.video.fps_den)
                                     .speed(1)
@@ -3681,31 +3901,32 @@ fn render_hotkeys_tab(
         }
     }
 
+    let lang = active_language(ui.ctx());
     // Recompute rows after any capture mutation.
     let rows = collect_hotkey_rows(profile, snapshot);
 
     // Top Filter bar: Filter by Name + Clear Filter + Filter by Hotkey capture toggle.
     ui.horizontal_wrapped(|ui| {
-        ui.label("Filter:");
+        ui.label(tr(lang, "Filter:"));
         let search_resp = ui.add(
             egui::TextEdit::singleline(search_query)
                 .desired_width(220.0)
-                .hint_text("Search action name or key..."),
+                .hint_text(tr(lang, "Search action name or key...")),
         );
         if search_resp.gained_focus() {
             *recording_hotkey = None;
             *capturing_filter_hotkey = false;
         }
-        if !search_query.is_empty() && ui.button("Clear Filter").clicked() {
+        if !search_query.is_empty() && ui.button(tr(lang, "Clear Filter")).clicked() {
             search_query.clear();
         }
 
         ui.separator();
 
         let filter_btn_text = if *capturing_filter_hotkey {
-            "Press key... (Esc)"
+            tr(lang, "Press key... (Esc)")
         } else {
-            "Filter by Hotkey"
+            tr(lang, "Filter by Hotkey")
         };
         let mut filter_btn = egui::Button::new(filter_btn_text);
         if *capturing_filter_hotkey {
@@ -3718,21 +3939,30 @@ fn render_hotkeys_tab(
 
         if let Some(ref combo) = *hotkey_filter_combo {
             ui.label(
-                RichText::new(format!("Key: {combo}"))
-                    .monospace()
-                    .strong()
-                    .color(YELLOW),
+                RichText::new(if lang.is_zh() {
+                    format!("按键：{combo}")
+                } else {
+                    format!("Key: {combo}")
+                })
+                .monospace()
+                .strong()
+                .color(YELLOW),
             );
-            if ui.small_button("x").on_hover_text("Clear key filter").clicked() {
+            if ui
+                .small_button("x")
+                .on_hover_text(tr(lang, "Clear key filter"))
+                .clicked()
+            {
                 *hotkey_filter_combo = None;
             }
         }
     });
 
     ui.label(
-        RichText::new(
+        RichText::new(tr(
+            lang,
             "Click any hotkey slot to record a key chord (Esc cancels, Backspace clears slot).",
-        )
+        ))
         .small()
         .color(TEXT_MUTED),
     );
@@ -3740,7 +3970,15 @@ fn render_hotkeys_tab(
 
     let filtered: Vec<&HotkeyBinding> = rows
         .iter()
-        .filter(|b| hotkey_matches_query(&b.id, &b.label, &b.combos, search_query))
+        .filter(|b| {
+            hotkey_matches_query(&b.id, &b.label, &b.combos, search_query)
+                || hotkey_matches_query(
+                    &b.id,
+                    &tr_hotkey_label(lang, &b.label),
+                    &b.combos,
+                    search_query,
+                )
+        })
         .filter(|b| match hotkey_filter_combo {
             Some(fc) => b.combos.iter().any(|c| c.matches(fc)),
             None => true,
@@ -3750,23 +3988,24 @@ fn render_hotkeys_tab(
     if filtered.is_empty() {
         section_card(ui, "Hotkeys", |ui| {
             ui.label(
-                RichText::new("No hotkey bindings match the current filter.").color(TEXT_MUTED),
+                RichText::new(tr(lang, "No hotkey bindings match the current filter."))
+                    .color(TEXT_MUTED),
             );
         });
         return;
     }
 
     let groups = [
-        (HotkeyGroup::General, "General / Outputs"),
-        (HotkeyGroup::Scenes, "Scenes"),
-        (HotkeyGroup::Sources, "Sources"),
-        (HotkeyGroup::Transitions, "Transitions"),
+        (HotkeyGroup::General, "general", "General / Outputs"),
+        (HotkeyGroup::Scenes, "scenes", "Scenes"),
+        (HotkeyGroup::Sources, "sources", "Sources"),
+        (HotkeyGroup::Transitions, "transitions", "Transitions"),
     ];
 
     let mut removals: Vec<(String, usize)> = Vec::new();
     let mut clears: Vec<String> = Vec::new();
 
-    for (group_kind, group_title) in groups {
+    for (group_kind, group_key, group_title) in groups {
         let group_rows: Vec<&HotkeyBinding> = filtered
             .iter()
             .copied()
@@ -3778,14 +4017,14 @@ fn render_hotkeys_tab(
         }
 
         section_card(ui, group_title, |ui| {
-            egui::Grid::new(format!("settings_hotkeys_group_{group_title}"))
+            egui::Grid::new(format!("settings_hotkeys_group_{group_key}"))
                 .num_columns(3)
                 .striped(true)
                 .spacing([10.0, 6.0])
                 .show(ui, |ui| {
-                    ui.strong("Action");
-                    ui.strong("Key Binding(s)");
-                    ui.strong("Controls");
+                    ui.strong(tr(lang, "Action"));
+                    ui.strong(tr(lang, "Key Binding(s)"));
+                    ui.strong(tr(lang, "Controls"));
                     ui.end_row();
 
                     for binding in group_rows {
@@ -3795,21 +4034,33 @@ fn render_hotkeys_tab(
                             let hits = profile.hotkeys.find_conflicts(combo);
                             if hits.len() > 1 {
                                 for h in hits {
-                                    if h.id != binding.id && !conflict_targets.contains(&h.label) {
-                                        conflict_targets.push(h.label.clone());
+                                    let disp_target = tr_hotkey_label(lang, &h.label);
+                                    if h.id != binding.id && !conflict_targets.contains(&disp_target)
+                                    {
+                                        conflict_targets.push(disp_target);
                                     }
                                 }
                             }
                         }
 
                         ui.horizontal(|ui| {
-                            ui.label(&binding.label);
+                            ui.label(tr_hotkey_label(lang, &binding.label));
                             if !conflict_targets.is_empty() {
-                                ui.label(RichText::new("[Conflict]").small().strong().color(YELLOW))
-                                    .on_hover_text(format!(
+                                let conflict_tip = if lang.is_zh() {
+                                    format!("与以下项共享热键：{}", conflict_targets.join("、"))
+                                } else {
+                                    format!(
                                         "Shares a hotkey with: {}",
                                         conflict_targets.join(", ")
-                                    ));
+                                    )
+                                };
+                                ui.label(
+                                    RichText::new(tr(lang, "[Conflict]"))
+                                        .small()
+                                        .strong()
+                                        .color(YELLOW),
+                                )
+                                .on_hover_text(conflict_tip);
                             }
                         });
 
@@ -3821,9 +4072,11 @@ fn render_hotkeys_tab(
                                     Some((id, None)) if id == &binding.id
                                 );
                                 let slot_text = if is_recording {
-                                    RichText::new("Press keys...").strong()
+                                    RichText::new(tr(lang, "Press keys...")).strong()
                                 } else {
-                                    RichText::new("Unbound").monospace().color(TEXT_MUTED)
+                                    RichText::new(tr(lang, "Unbound"))
+                                        .monospace()
+                                        .color(TEXT_MUTED)
                                 };
                                 let mut btn =
                                     egui::Button::new(slot_text).min_size(Vec2::new(160.0, 22.0));
@@ -3844,7 +4097,7 @@ fn render_hotkeys_tab(
                                         profile.hotkeys.find_conflicts(combo).len() > 1;
                                     ui.horizontal(|ui| {
                                         let slot_text = if is_recording {
-                                            RichText::new("Press keys...").strong()
+                                            RichText::new(tr(lang, "Press keys...")).strong()
                                         } else if combo_conflict {
                                             RichText::new(combo.to_string())
                                                 .monospace()
@@ -3864,7 +4117,7 @@ fn render_hotkeys_tab(
                                         }
                                         if ui
                                             .small_button("-")
-                                            .on_hover_text("Remove this binding")
+                                            .on_hover_text(tr(lang, "Remove this binding"))
                                             .clicked()
                                         {
                                             removals.push((binding.id.clone(), idx));
@@ -3878,7 +4131,7 @@ fn render_hotkeys_tab(
                                     Some((id, None)) if id == &binding.id
                                 ) {
                                     let btn = egui::Button::new(
-                                        RichText::new("Press keys...").strong(),
+                                        RichText::new(tr(lang, "Press keys...")).strong(),
                                     )
                                     .fill(PRIMARY)
                                     .min_size(Vec2::new(160.0, 22.0));
@@ -3893,14 +4146,17 @@ fn render_hotkeys_tab(
                         ui.horizontal(|ui| {
                             if ui
                                 .small_button("+")
-                                .on_hover_text("Add additional key binding")
+                                .on_hover_text(tr(lang, "Add additional key binding"))
                                 .clicked()
                             {
                                 *capturing_filter_hotkey = false;
                                 *recording_hotkey = Some((binding.id.clone(), None));
                             }
                             if ui
-                                .add_enabled(!binding.combos.is_empty(), egui::Button::new("Clear"))
+                                .add_enabled(
+                                    !binding.combos.is_empty(),
+                                    egui::Button::new(tr(lang, "Clear")),
+                                )
                                 .clicked()
                             {
                                 clears.push(binding.id.clone());
@@ -3933,8 +4189,9 @@ fn render_accessibility_color_row(
     rgb: &mut [u8; 3],
     preset: &mut AccessibilityPreset,
 ) {
+    let lang = active_language(ui.ctx());
     let pal = active_palette(ui.ctx());
-    ui.label(label);
+    ui.label(tr(lang, label));
     ui.horizontal(|ui| {
         if ui.color_edit_button_srgb(rgb).changed() {
             *preset = AccessibilityPreset::Custom;
@@ -3951,9 +4208,10 @@ fn render_accessibility_color_row(
 
 /// Tab 8: Full 9-color editable OBS Accessibility settings page.
 fn render_accessibility_tab(ui: &mut egui::Ui, acc: &mut AccessibilityConfig) {
+    let lang = active_language(ui.ctx());
     section_card(ui, "Colors", |ui| {
         if ui
-            .checkbox(&mut acc.override_colors, "Use different colors")
+            .checkbox(&mut acc.override_colors, tr(lang, "Use different colors"))
             .changed()
             && !acc.override_colors
         {
@@ -3962,7 +4220,7 @@ fn render_accessibility_tab(ui: &mut egui::Ui, acc: &mut AccessibilityConfig) {
         ui.add_space(4.0);
 
         ui.horizontal(|ui| {
-            ui.label("Color Preset:");
+            ui.label(tr(lang, "Color Preset:"));
             let presets = [
                 (AccessibilityPreset::Default, "Default"),
                 (AccessibilityPreset::ColorBlind, "Color Blind"),
@@ -3974,11 +4232,11 @@ fn render_accessibility_tab(ui: &mut egui::Ui, acc: &mut AccessibilityConfig) {
                 .map_or("Default", |(_, l)| *l);
             let mut chosen = acc.preset;
             egui::ComboBox::from_id_salt("settings_accessibility_preset")
-                .selected_text(cur_lbl)
+                .selected_text(tr(lang, cur_lbl))
                 .width(180.0)
                 .show_ui(ui, |ui| {
                     for (preset, label) in presets {
-                        ui.selectable_value(&mut chosen, preset, label);
+                        ui.selectable_value(&mut chosen, preset, tr(lang, label));
                     }
                 });
             if chosen != acc.preset {
@@ -3986,7 +4244,7 @@ fn render_accessibility_tab(ui: &mut egui::Ui, acc: &mut AccessibilityConfig) {
                 acc.override_colors = chosen != AccessibilityPreset::Default;
             }
 
-            if ui.button("Reset to Default").clicked() {
+            if ui.button(tr(lang, "Reset to Default")).clicked() {
                 apply_accessibility_preset(acc, AccessibilityPreset::Default);
                 acc.override_colors = false;
             }
@@ -4089,12 +4347,13 @@ fn render_advanced_tab(
     ws_status_message: &mut Option<String>,
     runtime: &mut StudioRuntime,
 ) {
+    let lang = active_language(ui.ctx());
     section_card(ui, "General", |ui| {
         egui::Grid::new("settings_adv_general_grid")
             .num_columns(2)
             .spacing([14.0, 6.0])
             .show(ui, |ui| {
-                ui.label("Process Priority:");
+                ui.label(tr(lang, "Process Priority:"));
                 let priorities = [
                     (ProcessPriority::High, "High"),
                     (ProcessPriority::AboveNormal, "Above Normal"),
@@ -4107,11 +4366,11 @@ fn render_advanced_tab(
                     .find(|(p, _)| *p == global.process_priority)
                     .map_or("Normal", |(_, l)| *l);
                 egui::ComboBox::from_id_salt("settings_adv_process_priority")
-                    .selected_text(prio_lbl)
+                    .selected_text(tr(lang, prio_lbl))
                     .width(220.0)
                     .show_ui(ui, |ui| {
                         for (prio, label) in priorities {
-                            ui.selectable_value(&mut global.process_priority, prio, label);
+                            ui.selectable_value(&mut global.process_priority, prio, tr(lang, label));
                         }
                     });
                 ui.end_row();
@@ -4119,7 +4378,7 @@ fn render_advanced_tab(
         ui.add_space(4.0);
         ui.checkbox(
             &mut global.confirm_on_exit,
-            "Confirm when exiting while outputs are active",
+            tr(lang, "Confirm when exiting while outputs are active"),
         );
     });
 
@@ -4130,18 +4389,22 @@ fn render_advanced_tab(
             .num_columns(2)
             .spacing([14.0, 6.0])
             .show(ui, |ui| {
-                ui.label("Renderer:");
+                ui.label(tr(lang, "Renderer:"));
                 egui::ComboBox::from_id_salt("settings_adv_renderer")
-                    .selected_text(&profile.video.renderer)
+                    .selected_text(tr(lang, &profile.video.renderer))
                     .width(260.0)
                     .show_ui(ui, |ui| {
                         for &r in RENDERER_OPTIONS {
-                            ui.selectable_value(&mut profile.video.renderer, r.to_owned(), r);
+                            ui.selectable_value(
+                                &mut profile.video.renderer,
+                                r.to_owned(),
+                                tr(lang, r),
+                            );
                         }
                     });
                 ui.end_row();
 
-                ui.label("Color Format:");
+                ui.label(tr(lang, "Color Format:"));
                 let formats = [
                     (ColorFormat::Nv12, "NV12 (8-bit, 4:2:0, 2 planes)"),
                     (ColorFormat::I420, "I420 (8-bit, 4:2:0, 3 planes)"),
@@ -4158,16 +4421,16 @@ fn render_advanced_tab(
                     .find(|(f, _)| *f == profile.video.color_format)
                     .map_or("NV12", |(_, l)| *l);
                 egui::ComboBox::from_id_salt("settings_adv_color_format")
-                    .selected_text(fmt_label)
+                    .selected_text(tr(lang, fmt_label))
                     .width(260.0)
                     .show_ui(ui, |ui| {
                         for (fmt, label) in formats {
-                            ui.selectable_value(&mut profile.video.color_format, fmt, label);
+                            ui.selectable_value(&mut profile.video.color_format, fmt, tr(lang, label));
                         }
                     });
                 ui.end_row();
 
-                ui.label("Color Space:");
+                ui.label(tr(lang, "Color Space:"));
                 let spaces = [
                     (ColorSpace::Srgb, "sRGB"),
                     (ColorSpace::Bt601, "Rec. 601"),
@@ -4182,37 +4445,37 @@ fn render_advanced_tab(
                     .find(|(s, _)| *s == profile.video.color_space)
                     .map_or("Rec. 709", |(_, l)| *l);
                 egui::ComboBox::from_id_salt("settings_adv_color_space")
-                    .selected_text(space_label)
+                    .selected_text(tr(lang, space_label))
                     .width(260.0)
                     .show_ui(ui, |ui| {
                         for (sp, label) in spaces {
-                            ui.selectable_value(&mut profile.video.color_space, sp, label);
+                            ui.selectable_value(&mut profile.video.color_space, sp, tr(lang, label));
                         }
                     });
                 ui.end_row();
 
-                ui.label("Color Range:");
+                ui.label(tr(lang, "Color Range:"));
                 egui::ComboBox::from_id_salt("settings_adv_color_range")
                     .selected_text(match profile.video.color_range {
-                        ColorRange::Partial => "Limited (Partial)",
-                        ColorRange::Full => "Full",
+                        ColorRange::Partial => tr(lang, "Limited (Partial)"),
+                        ColorRange::Full => tr(lang, "Full"),
                     })
                     .width(260.0)
                     .show_ui(ui, |ui| {
                         ui.selectable_value(
                             &mut profile.video.color_range,
                             ColorRange::Partial,
-                            "Limited (Partial)",
+                            tr(lang, "Limited (Partial)"),
                         );
                         ui.selectable_value(
                             &mut profile.video.color_range,
                             ColorRange::Full,
-                            "Full",
+                            tr(lang, "Full"),
                         );
                     });
                 ui.end_row();
 
-                ui.label("SDR White Level:");
+                ui.label(tr(lang, "SDR White Level:"));
                 ui.add(
                     egui::DragValue::new(&mut profile.video.sdr_white_level)
                         .speed(5.0)
@@ -4222,7 +4485,7 @@ fn render_advanced_tab(
                 );
                 ui.end_row();
 
-                ui.label("HDR Nominal Peak Level:");
+                ui.label(tr(lang, "HDR Nominal Peak Level:"));
                 ui.add(
                     egui::DragValue::new(&mut profile.video.hdr_nominal_peak_level)
                         .speed(25.0)
@@ -4241,7 +4504,7 @@ fn render_advanced_tab(
             .num_columns(2)
             .spacing([14.0, 6.0])
             .show(ui, |ui| {
-                ui.label("Filename Formatting:");
+                ui.label(tr(lang, "Filename Formatting:"));
                 ui.add(
                     egui::TextEdit::singleline(&mut profile.advanced_output.filename_formatting)
                         .desired_width(260.0)
@@ -4249,14 +4512,14 @@ fn render_advanced_tab(
                 );
                 ui.end_row();
 
-                ui.label("Replay Buffer Filename Prefix:");
+                ui.label(tr(lang, "Replay Buffer Filename Prefix:"));
                 ui.add(
                     egui::TextEdit::singleline(&mut profile.advanced_output.replay_buffer_prefix)
                         .desired_width(220.0),
                 );
                 ui.end_row();
 
-                ui.label("Replay Buffer Filename Suffix:");
+                ui.label(tr(lang, "Replay Buffer Filename Suffix:"));
                 ui.add(
                     egui::TextEdit::singleline(&mut profile.advanced_output.replay_buffer_suffix)
                         .desired_width(220.0),
@@ -4266,11 +4529,11 @@ fn render_advanced_tab(
         ui.add_space(4.0);
         ui.checkbox(
             &mut profile.advanced_output.overwrite_if_exists,
-            "Overwrite if file exists",
+            tr(lang, "Overwrite if file exists"),
         );
         ui.checkbox(
             &mut profile.advanced_output.auto_remux_mp4,
-            "Automatically remux to mp4",
+            tr(lang, "Automatically remux to mp4"),
         );
     });
 
@@ -4278,13 +4541,13 @@ fn render_advanced_tab(
 
     section_card(ui, "Stream Delay", |ui| {
         let est_mb = estimate_stream_delay_mb(profile);
-        ui.checkbox(&mut profile.network.stream_delay_enabled, "Enable");
+        ui.checkbox(&mut profile.network.stream_delay_enabled, tr(lang, "Enable"));
         ui.add_enabled_ui(profile.network.stream_delay_enabled, |ui| {
             egui::Grid::new("settings_adv_delay_grid")
                 .num_columns(2)
                 .spacing([14.0, 6.0])
                 .show(ui, |ui| {
-                    ui.label("Duration:");
+                    ui.label(tr(lang, "Duration:"));
                     ui.add(
                         egui::DragValue::new(&mut profile.network.stream_delay_secs)
                             .speed(1)
@@ -4293,7 +4556,7 @@ fn render_advanced_tab(
                     );
                     ui.end_row();
 
-                    ui.label("Estimated Memory Usage:");
+                    ui.label(tr(lang, "Estimated Memory Usage:"));
                     ui.label(
                         RichText::new(format!("{est_mb:.1} MB"))
                             .monospace()
@@ -4303,7 +4566,10 @@ fn render_advanced_tab(
                 });
             ui.checkbox(
                 &mut profile.network.stream_delay_preserve,
-                "Preserve cutoff point (increase delay) when reconnecting",
+                tr(
+                    lang,
+                    "Preserve cutoff point (increase delay) when reconnecting",
+                ),
             );
         });
     });
@@ -4311,13 +4577,13 @@ fn render_advanced_tab(
     ui.add_space(8.0);
 
     section_card(ui, "Automatically Reconnect", |ui| {
-        ui.checkbox(&mut profile.network.auto_reconnect, "Enable");
+        ui.checkbox(&mut profile.network.auto_reconnect, tr(lang, "Enable"));
         ui.add_enabled_ui(profile.network.auto_reconnect, |ui| {
             egui::Grid::new("settings_adv_reconnect_grid")
                 .num_columns(2)
                 .spacing([14.0, 6.0])
                 .show(ui, |ui| {
-                    ui.label("Retry Delay:");
+                    ui.label(tr(lang, "Retry Delay:"));
                     ui.add(
                         egui::DragValue::new(&mut profile.network.reconnect_retry_delay_secs)
                             .speed(1)
@@ -4326,7 +4592,7 @@ fn render_advanced_tab(
                     );
                     ui.end_row();
 
-                    ui.label("Maximum Retries:");
+                    ui.label(tr(lang, "Maximum Retries:"));
                     ui.add(
                         egui::DragValue::new(&mut profile.network.reconnect_max_retries)
                             .speed(1)
@@ -4344,11 +4610,11 @@ fn render_advanced_tab(
             .num_columns(2)
             .spacing([14.0, 6.0])
             .show(ui, |ui| {
-                ui.label("Bind to IP:");
+                ui.label(tr(lang, "Bind to IP:"));
                 ui.horizontal(|ui| {
                     let is_default = profile.network.bind_ip == "default";
                     let combo_lbl = if is_default {
-                        "Default"
+                        tr(lang, "Default")
                     } else {
                         profile.network.bind_ip.as_str()
                     };
@@ -4359,28 +4625,28 @@ fn render_advanced_tab(
                             ui.selectable_value(
                                 &mut profile.network.bind_ip,
                                 "default".to_owned(),
-                                "Default",
+                                tr(lang, "Default"),
                             );
                             ui.selectable_value(
                                 &mut profile.network.bind_ip,
                                 "0.0.0.0".to_owned(),
-                                "0.0.0.0 (Any IPv4)",
+                                tr(lang, "0.0.0.0 (Any IPv4)"),
                             );
                             ui.selectable_value(
                                 &mut profile.network.bind_ip,
                                 "127.0.0.1".to_owned(),
-                                "127.0.0.1 (Loopback)",
+                                tr(lang, "127.0.0.1 (Loopback)"),
                             );
                         });
                     ui.add(
                         egui::TextEdit::singleline(&mut profile.network.bind_ip)
                             .desired_width(140.0)
-                            .hint_text("default or IP"),
+                            .hint_text(tr(lang, "default or IP")),
                     );
                 });
                 ui.end_row();
 
-                ui.label("IP Family:");
+                ui.label(tr(lang, "IP Family:"));
                 let ip_families = [
                     (IpFamily::Both, "IPv4 and IPv6"),
                     (IpFamily::Ipv4Only, "IPv4 only"),
@@ -4391,11 +4657,15 @@ fn render_advanced_tab(
                     .find(|(f, _)| *f == profile.network.ip_family)
                     .map_or("IPv4 and IPv6", |(_, l)| *l);
                 egui::ComboBox::from_id_salt("settings_adv_ip_family")
-                    .selected_text(ip_lbl)
+                    .selected_text(tr(lang, ip_lbl))
                     .width(220.0)
                     .show_ui(ui, |ui| {
                         for (fam, label) in ip_families {
-                            ui.selectable_value(&mut profile.network.ip_family, fam, label);
+                            ui.selectable_value(
+                                &mut profile.network.ip_family,
+                                fam,
+                                tr(lang, label),
+                            );
                         }
                     });
                 ui.end_row();
@@ -4403,15 +4673,15 @@ fn render_advanced_tab(
         ui.add_space(4.0);
         ui.checkbox(
             &mut profile.network.dynamic_bitrate,
-            "Dynamically change bitrate to manage congestion",
+            tr(lang, "Dynamically change bitrate to manage congestion"),
         );
         ui.checkbox(
             &mut profile.network.new_socket_loop_enabled,
-            "Enable network optimizations",
+            tr(lang, "Enable network optimizations"),
         );
         ui.checkbox(
             &mut profile.network.low_latency_mode,
-            "Enable TCP pacing",
+            tr(lang, "Enable TCP pacing"),
         );
     });
 
@@ -4420,7 +4690,7 @@ fn render_advanced_tab(
     section_card(ui, "Sources", |ui| {
         ui.checkbox(
             &mut global.browser_hw_accel,
-            "Enable Browser Source Hardware Acceleration",
+            tr(lang, "Enable Browser Source Hardware Acceleration"),
         );
     });
 
@@ -4431,7 +4701,7 @@ fn render_advanced_tab(
             .num_columns(2)
             .spacing([14.0, 6.0])
             .show(ui, |ui| {
-                ui.label("Hotkey Focus Behavior:");
+                ui.label(tr(lang, "Hotkey Focus Behavior:"));
                 let focus_opts = [
                     (HotkeyFocusType::NeverDisable, "Never disable hotkeys"),
                     (
@@ -4448,11 +4718,15 @@ fn render_advanced_tab(
                     .find(|(f, _)| *f == global.hotkey_focus_type)
                     .map_or("Never disable hotkeys", |(_, l)| *l);
                 egui::ComboBox::from_id_salt("settings_adv_hotkey_focus")
-                    .selected_text(focus_lbl)
+                    .selected_text(tr(lang, focus_lbl))
                     .width(300.0)
                     .show_ui(ui, |ui| {
                         for (ft, label) in focus_opts {
-                            ui.selectable_value(&mut global.hotkey_focus_type, ft, label);
+                            ui.selectable_value(
+                                &mut global.hotkey_focus_type,
+                                ft,
+                                tr(lang, label),
+                            );
                         }
                     });
                 ui.end_row();
@@ -4464,19 +4738,26 @@ fn render_advanced_tab(
     section_card(ui, "OBS WebSocket v5 Server", |ui| {
         let running = runtime.websocket_running;
         ui.horizontal(|ui| {
-            ui.checkbox(&mut profile.websocket.enabled, "Enable WebSocket server");
+            ui.checkbox(
+                &mut profile.websocket.enabled,
+                tr(lang, "Enable WebSocket server"),
+            );
             ui.add_space(12.0);
             let (dot_rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
             if running {
                 let addr_str = runtime
                     .websocket_addr
                     .as_deref()
-                    .unwrap_or("listening");
+                    .unwrap_or(tr(lang, "listening"));
                 ui.painter().circle_filled(dot_rect.center(), 4.0, GREEN);
                 ui.label(
-                    RichText::new(format!("Running ({addr_str})"))
-                        .strong()
-                        .color(GREEN),
+                    RichText::new(if lang.is_zh() {
+                        format!("运行中（{addr_str}）")
+                    } else {
+                        format!("Running ({addr_str})")
+                    })
+                    .strong()
+                    .color(GREEN),
                 );
             } else {
                 ui.painter().circle_stroke(
@@ -4484,7 +4765,11 @@ fn render_advanced_tab(
                     4.0,
                     egui::Stroke::new(1.5, TEXT_MUTED),
                 );
-                ui.label(RichText::new("Stopped").strong().color(TEXT_MUTED));
+                ui.label(
+                    RichText::new(tr(lang, "Stopped"))
+                        .strong()
+                        .color(TEXT_MUTED),
+                );
             }
         });
 
@@ -4492,14 +4777,14 @@ fn render_advanced_tab(
             .num_columns(2)
             .spacing([14.0, 6.0])
             .show(ui, |ui| {
-                ui.label("Bind Address:");
+                ui.label(tr(lang, "Bind Address:"));
                 ui.add(
                     egui::TextEdit::singleline(&mut profile.websocket.bind_address)
                         .desired_width(220.0),
                 );
                 ui.end_row();
 
-                ui.label("Server Port:");
+                ui.label(tr(lang, "Server Port:"));
                 ui.add(
                     egui::DragValue::new(&mut profile.websocket.port)
                         .speed(1)
@@ -4507,14 +4792,14 @@ fn render_advanced_tab(
                 );
                 ui.end_row();
 
-                ui.label("Authentication:");
+                ui.label(tr(lang, "Authentication:"));
                 ui.checkbox(
                     &mut profile.websocket.auth_enabled,
-                    "Enable SHA-256 Challenge Authentication",
+                    tr(lang, "Enable SHA-256 Challenge Authentication"),
                 );
                 ui.end_row();
 
-                ui.label("Server Password:");
+                ui.label(tr(lang, "Server Password:"));
                 ui.add_enabled_ui(profile.websocket.auth_enabled, |ui| {
                     ui.horizontal(|ui| {
                         ui.add(
@@ -4522,7 +4807,11 @@ fn render_advanced_tab(
                                 .password(!*show_ws_password)
                                 .desired_width(200.0),
                         );
-                        let lbl = if *show_ws_password { "Hide" } else { "Show" };
+                        let lbl = if *show_ws_password {
+                            tr(lang, "Hide")
+                        } else {
+                            tr(lang, "Show")
+                        };
                         if ui.button(lbl).clicked() {
                             *show_ws_password = !*show_ws_password;
                         }
@@ -4534,20 +4823,26 @@ fn render_advanced_tab(
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             if running {
-                if ui.button("Stop Server").clicked() {
+                if ui.button(tr(lang, "Stop Server")).clicked() {
                     match runtime.toggle_websocket_server() {
                         Ok(_) => {
                             profile.websocket.enabled = false;
-                            *ws_status_message = Some("WebSocket server stopped.".to_owned());
+                            *ws_status_message =
+                                Some(tr(lang, "WebSocket server stopped.").to_owned());
                         }
                         Err(err) => {
-                            *ws_status_message = Some(format!("Error stopping server: {err}"));
+                            *ws_status_message = Some(if lang.is_zh() {
+                                format!("停止服务器出错：{err}")
+                            } else {
+                                format!("Error stopping server: {err}")
+                            });
                         }
                     }
                 }
             } else {
                 let start_btn =
-                    egui::Button::new(RichText::new("Start Server").strong()).fill(PRIMARY);
+                    egui::Button::new(RichText::new(tr(lang, "Start Server")).strong())
+                        .fill(PRIMARY);
                 if ui.add(start_btn).clicked() {
                     // Sync draft websocket config into engine before starting live server.
                     {
@@ -4567,14 +4862,23 @@ fn render_advanced_tab(
                                         profile.websocket.bind_address, profile.websocket.port
                                     )
                                 });
-                            *ws_status_message = Some(format!("Listening on ws://{addr}"));
+                            *ws_status_message = Some(if lang.is_zh() {
+                                format!("正在监听 ws://{addr}")
+                            } else {
+                                format!("Listening on ws://{addr}")
+                            });
                         }
                         Ok(false) => {
                             profile.websocket.enabled = false;
-                            *ws_status_message = Some("WebSocket server stopped.".to_owned());
+                            *ws_status_message =
+                                Some(tr(lang, "WebSocket server stopped.").to_owned());
                         }
                         Err(err) => {
-                            *ws_status_message = Some(format!("Failed to start: {err}"));
+                            *ws_status_message = Some(if lang.is_zh() {
+                                format!("启动失败：{err}")
+                            } else {
+                                format!("Failed to start: {err}")
+                            });
                         }
                     }
                 }
@@ -4589,9 +4893,10 @@ fn render_advanced_tab(
 
 /// Helper rendering a clean framed settings card with a bold title header.
 fn section_card(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
+    let lang = active_language(ui.ctx());
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.set_min_width((ui.available_width() - 2.0).max(0.0));
-        ui.label(RichText::new(title).strong());
+        ui.label(RichText::new(tr(lang, title)).strong());
         ui.add_space(4.0);
         body(ui);
     });

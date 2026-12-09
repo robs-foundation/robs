@@ -7,9 +7,11 @@
 
 #![warn(missing_docs)]
 
+pub mod i18n;
 pub mod installer;
 pub mod wizard;
 
+pub use crate::i18n::{UiLanguage, detect_system_language};
 pub use crate::installer::{
     AUTOCONFIG_PROFILE_NAME, CliArgs, HardwareRecommendation, InstallOptions, InstallReport,
     ROBS_BINARY_NAME, default_install_dir, detect_adjacent_robs_binary, execute_install,

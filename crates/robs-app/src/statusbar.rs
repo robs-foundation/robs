@@ -5,6 +5,7 @@
 //! left, and crisp right-aligned OBS telemetry (`LIVE: 00:00:00`, `REC: 00:00:00`,
 //! `CPU: X.X%, XX.XX fps`, plus dropped frames and bitrate while streaming or recording).
 
+use crate::i18n::{active_language, tr};
 use crate::icons::{Icon, paint_icon};
 use crate::runtime::StudioRuntime;
 use crate::state::UiState;
@@ -74,6 +75,7 @@ pub fn render_status_bar(ui: &mut egui::Ui, runtime: &StudioRuntime, ui_state: &
         .then(|| format_ws_badge(runtime.websocket_addr.as_deref()));
 
     let pal = active_palette(ui.ctx());
+    let lang = active_language(ui.ctx());
 
     ui.horizontal_centered(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
@@ -132,7 +134,7 @@ pub fn render_status_bar(ui: &mut egui::Ui, runtime: &StudioRuntime, ui_state: &
             // 2. [Record icon] REC: 00:00:00 (+ PAUSED tag when paused)
             if snap.recording && snap.recording_paused {
                 ui.label(
-                    egui::RichText::new("(PAUSED)")
+                    egui::RichText::new(tr(lang, "(PAUSED)"))
                         .color(pal.yellow)
                         .strong()
                         .size(11.5),
@@ -152,8 +154,9 @@ pub fn render_status_bar(ui: &mut egui::Ui, runtime: &StudioRuntime, ui_state: &
             } else {
                 pal.icon_inactive
             };
+            let rec_prefix = lang.pick("REC:", "录制：");
             ui.label(
-                egui::RichText::new(format!("REC: {rec_hms}"))
+                egui::RichText::new(format!("{rec_prefix} {rec_hms}"))
                     .color(rec_text_color)
                     .size(12.0),
             );
@@ -172,8 +175,9 @@ pub fn render_status_bar(ui: &mut egui::Ui, runtime: &StudioRuntime, ui_state: &
             } else {
                 pal.icon_inactive
             };
+            let live_prefix = lang.pick("LIVE:", "直播：");
             ui.label(
-                egui::RichText::new(format!("LIVE: {live_hms}"))
+                egui::RichText::new(format!("{live_prefix} {live_hms}"))
                     .color(live_text_color)
                     .size(12.0),
             );
@@ -200,13 +204,20 @@ pub fn render_status_bar(ui: &mut egui::Ui, runtime: &StudioRuntime, ui_state: &
             if snap.streaming {
                 ui.separator();
                 let drop_color = dropped_frames_color_for(&pal, snap.dropped_percent);
+                let pct = if snap.dropped_percent.is_finite() {
+                    snap.dropped_percent.clamp(0.0, 100.0)
+                } else {
+                    0.0
+                };
+                let dropped_text = if lang.is_zh() {
+                    format!("丢帧：{} ({pct:.1}%)", snap.dropped_frames)
+                } else {
+                    format_dropped_frames(snap.dropped_frames, snap.dropped_percent)
+                };
                 ui.label(
-                    egui::RichText::new(format_dropped_frames(
-                        snap.dropped_frames,
-                        snap.dropped_percent,
-                    ))
-                    .color(drop_color)
-                    .size(12.0),
+                    egui::RichText::new(dropped_text)
+                        .color(drop_color)
+                        .size(12.0),
                 );
             }
         });

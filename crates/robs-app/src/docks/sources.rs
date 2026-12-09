@@ -18,6 +18,7 @@ use robs_core::{
 };
 use robs_sources::SourceRegistry;
 
+use crate::i18n::{active_language, tr};
 use crate::icons::{
     Icon, flat_icon_button, icon_for_source_type, inline_icon_button, paint_icon,
 };
@@ -303,9 +304,11 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
         let show_icons = engine.global.ui.show_source_icons;
         let show_dock_toolbars = engine.global.ui.show_dock_toolbars;
         let Some(scene_id) = engine.active_edit_scene_id() else {
+            let lang = active_language(ui.ctx());
             ui.centered_and_justified(|ui| {
                 ui.label(
-                    RichText::new("No active scene").color(ui.visuals().weak_text_color()),
+                    RichText::new(tr(lang, "No active scene"))
+                        .color(ui.visuals().weak_text_color()),
                 );
             });
             return;
@@ -445,13 +448,15 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
                     ui.spacing_mut().item_spacing.y = 2.0;
 
                     if rows.is_empty() {
+                        let lang = active_language(ui.ctx());
                         ui.add_space(12.0);
                         ui.vertical_centered(|ui| {
                             let empty_lbl = ui.add(
                                 egui::Label::new(
-                                    RichText::new(
+                                    RichText::new(tr(
+                                        lang,
                                         "No sources in this scene.\nClick '+' below or right-click to add one.",
-                                    )
+                                    ))
                                     .size(12.0)
                                     .color(palette.text_muted),
                                 )
@@ -613,11 +618,12 @@ fn render_source_row(
         }
 
         // Collapsible group chevron button.
+        let lang = active_language(ui.ctx());
         if row.is_group {
             let (chevron_icon, tip) = if is_collapsed {
-                (Icon::ChevronRight, "Expand Group")
+                (Icon::ChevronRight, tr(lang, "Expand Group"))
             } else {
-                (Icon::ChevronDown, "Collapse Group")
+                (Icon::ChevronDown, tr(lang, "Collapse Group"))
             };
             let chevron_tint = if row.selected {
                 palette.text_on_primary
@@ -738,7 +744,7 @@ fn render_source_row(
             ui.spacing_mut().item_spacing.x = 2.0;
 
             let (lock_icon, lock_color, lock_tip) = if row.locked {
-                (Icon::LockClosed, palette.yellow, "Unlock Source")
+                (Icon::LockClosed, palette.yellow, tr(lang, "Unlock Source"))
             } else {
                 (
                     Icon::LockOpen,
@@ -747,7 +753,7 @@ fn render_source_row(
                     } else {
                         palette.text_muted
                     },
-                    "Lock Source",
+                    tr(lang, "Lock Source"),
                 )
             };
             if inline_icon_button(ui, Vec2::new(20.0, 20.0), lock_icon, lock_color, lock_tip)
@@ -767,7 +773,7 @@ fn render_source_row(
                     } else {
                         palette.text
                     },
-                    "Hide Source",
+                    tr(lang, "Hide Source"),
                 )
             } else {
                 (
@@ -777,7 +783,7 @@ fn render_source_row(
                     } else {
                         palette.text_muted
                     },
-                    "Show Source",
+                    tr(lang, "Show Source"),
                 )
             };
             if inline_icon_button(ui, Vec2::new(20.0, 20.0), eye_icon, eye_color, eye_tip)
@@ -803,10 +809,11 @@ fn attach_blank_context_menu(
     action: &mut Option<SourceAction>,
 ) {
     response.context_menu(|ui| {
-        ui.menu_button("Add", |ui| {
+        let lang = active_language(ui.ctx());
+        ui.menu_button(tr(lang, "Add"), |ui| {
             render_add_source_menu_items(ui, action);
         });
-        if ui.button("Group").clicked() {
+        if ui.button(tr(lang, "Group")).clicked() {
             *action = Some(SourceAction::CreateEmptyGroup);
             ui.close();
         }
@@ -814,7 +821,7 @@ fn attach_blank_context_menu(
         if ui
             .add_enabled(
                 has_copied_items,
-                Button::new("Paste (Reference)").shortcut_text("Ctrl+V"),
+                Button::new(tr(lang, "Paste (Reference)")).shortcut_text("Ctrl+V"),
             )
             .clicked()
         {
@@ -822,7 +829,7 @@ fn attach_blank_context_menu(
             ui.close();
         }
         if ui
-            .add_enabled(has_copied_items, Button::new("Paste (Duplicate)"))
+            .add_enabled(has_copied_items, Button::new(tr(lang, "Paste (Duplicate)")))
             .clicked()
         {
             *action = Some(SourceAction::PasteDuplicate);
@@ -854,32 +861,31 @@ fn attach_source_context_menu(
     let current_method = row.blend_method;
 
     response.context_menu(|ui| {
+        let lang = active_language(ui.ctx());
         let name = row.name.clone();
-        ui.menu_button("Add", |ui| {
+        ui.menu_button(tr(lang, "Add"), |ui| {
             render_add_source_menu_items(ui, action);
         });
 
         ui.separator();
 
         if ui
-            .add_enabled(can_group_selected, Button::new("Group Selected Items"))
+            .add_enabled(can_group_selected, Button::new(tr(lang, "Group Selected Items")))
             .clicked()
         {
             *action = Some(SourceAction::GroupSelected);
             ui.close();
         }
-        if is_group
-            && ui.button("Ungroup").clicked()
-        {
+        if is_group && ui.button(tr(lang, "Ungroup")).clicked() {
             *action = Some(SourceAction::Ungroup(item_id));
             ui.close();
         }
 
         // Set Color -> Clear + 8 OBS translucent color presets.
-        ui.menu_button("Set Color", |ui| {
+        ui.menu_button(tr(lang, "Set Color"), |ui| {
             ui.set_min_width(156.0);
             if ui
-                .selectable_label(current_color.is_none(), "Clear")
+                .selectable_label(current_color.is_none(), tr(lang, "Clear"))
                 .clicked()
             {
                 *action = Some(SourceAction::SetColorTag {
@@ -891,7 +897,7 @@ fn attach_source_context_menu(
             ui.separator();
             for &(label, rgba) in &OBS_COLOR_TAG_PRESETS {
                 let is_active = current_color == Some(rgba);
-                let resp = color_preset_menu_item(ui, label, rgba, is_active);
+                let resp = color_preset_menu_item(ui, tr(lang, label), rgba, is_active);
                 if resp.clicked() {
                     *action = Some(SourceAction::SetColorTag {
                         item_id,
@@ -902,7 +908,11 @@ fn attach_source_context_menu(
             }
         });
 
-        if has_audio && ui.checkbox(&mut hidden_in_mixer, "Hide in Mixer").changed() {
+        if has_audio
+            && ui
+                .checkbox(&mut hidden_in_mixer, tr(lang, "Hide in Mixer"))
+                .changed()
+        {
             *action = Some(SourceAction::ToggleHideInMixer(source_id));
             ui.close();
         }
@@ -910,7 +920,7 @@ fn attach_source_context_menu(
         ui.separator();
 
         if ui
-            .add(Button::new("Copy").shortcut_text("Ctrl+C"))
+            .add(Button::new(tr(lang, "Copy")).shortcut_text("Ctrl+C"))
             .clicked()
         {
             *action = Some(SourceAction::CopyItems(item_id));
@@ -919,7 +929,7 @@ fn attach_source_context_menu(
         if ui
             .add_enabled(
                 has_copied_items,
-                Button::new("Paste (Reference)").shortcut_text("Ctrl+V"),
+                Button::new(tr(lang, "Paste (Reference)")).shortcut_text("Ctrl+V"),
             )
             .clicked()
         {
@@ -927,18 +937,18 @@ fn attach_source_context_menu(
             ui.close();
         }
         if ui
-            .add_enabled(has_copied_items, Button::new("Paste (Duplicate)"))
+            .add_enabled(has_copied_items, Button::new(tr(lang, "Paste (Duplicate)")))
             .clicked()
         {
             *action = Some(SourceAction::PasteDuplicate);
             ui.close();
         }
-        if ui.button("Copy Filters").clicked() {
+        if ui.button(tr(lang, "Copy Filters")).clicked() {
             *action = Some(SourceAction::CopyFilters(source_id));
             ui.close();
         }
         if ui
-            .add_enabled(has_copied_filters, Button::new("Paste Filters"))
+            .add_enabled(has_copied_filters, Button::new(tr(lang, "Paste Filters")))
             .clicked()
         {
             *action = Some(SourceAction::PasteFilters(source_id));
@@ -948,16 +958,16 @@ fn attach_source_context_menu(
         ui.separator();
 
         // Transform -> full OBS transform suite.
-        ui.menu_button("Transform", |ui| {
+        ui.menu_button(tr(lang, "Transform"), |ui| {
             if ui
-                .add(Button::new("Edit Transform...").shortcut_text("Ctrl+E"))
+                .add(Button::new(tr(lang, "Edit Transform...")).shortcut_text("Ctrl+E"))
                 .clicked()
             {
                 *action = Some(SourceAction::OpenTransform(item_id));
                 ui.close();
             }
             if ui
-                .add(Button::new("Copy Transform").shortcut_text("Ctrl+Shift+C"))
+                .add(Button::new(tr(lang, "Copy Transform")).shortcut_text("Ctrl+Shift+C"))
                 .clicked()
             {
                 *action = Some(SourceAction::CopyTransform(item_id));
@@ -966,7 +976,7 @@ fn attach_source_context_menu(
             if ui
                 .add_enabled(
                     has_copied_transform,
-                    Button::new("Paste Transform").shortcut_text("Ctrl+Shift+V"),
+                    Button::new(tr(lang, "Paste Transform")).shortcut_text("Ctrl+Shift+V"),
                 )
                 .clicked()
             {
@@ -974,7 +984,7 @@ fn attach_source_context_menu(
                 ui.close();
             }
             if ui
-                .add(Button::new("Reset Transform").shortcut_text("Ctrl+R"))
+                .add(Button::new(tr(lang, "Reset Transform")).shortcut_text("Ctrl+R"))
                 .clicked()
             {
                 *action = Some(SourceAction::ApplyTransform {
@@ -984,21 +994,21 @@ fn attach_source_context_menu(
                 ui.close();
             }
             ui.separator();
-            if ui.button("Rotate 90 degrees CW").clicked() {
+            if ui.button(tr(lang, "Rotate 90 degrees CW")).clicked() {
                 *action = Some(SourceAction::ApplyTransform {
                     item_id,
                     transform: TransformAction::RotateCw90,
                 });
                 ui.close();
             }
-            if ui.button("Rotate 90 degrees CCW").clicked() {
+            if ui.button(tr(lang, "Rotate 90 degrees CCW")).clicked() {
                 *action = Some(SourceAction::ApplyTransform {
                     item_id,
                     transform: TransformAction::RotateCcw90,
                 });
                 ui.close();
             }
-            if ui.button("Rotate 180 degrees").clicked() {
+            if ui.button(tr(lang, "Rotate 180 degrees")).clicked() {
                 *action = Some(SourceAction::ApplyTransform {
                     item_id,
                     transform: TransformAction::Rotate180,
@@ -1006,14 +1016,14 @@ fn attach_source_context_menu(
                 ui.close();
             }
             ui.separator();
-            if ui.button("Flip Horizontal").clicked() {
+            if ui.button(tr(lang, "Flip Horizontal")).clicked() {
                 *action = Some(SourceAction::ApplyTransform {
                     item_id,
                     transform: TransformAction::FlipHorizontal,
                 });
                 ui.close();
             }
-            if ui.button("Flip Vertical").clicked() {
+            if ui.button(tr(lang, "Flip Vertical")).clicked() {
                 *action = Some(SourceAction::ApplyTransform {
                     item_id,
                     transform: TransformAction::FlipVertical,
@@ -1022,7 +1032,7 @@ fn attach_source_context_menu(
             }
             ui.separator();
             if ui
-                .add(Button::new("Fit to screen").shortcut_text("Ctrl+F"))
+                .add(Button::new(tr(lang, "Fit to screen")).shortcut_text("Ctrl+F"))
                 .clicked()
             {
                 *action = Some(SourceAction::ApplyTransform {
@@ -1032,7 +1042,7 @@ fn attach_source_context_menu(
                 ui.close();
             }
             if ui
-                .add(Button::new("Stretch to screen").shortcut_text("Ctrl+S"))
+                .add(Button::new(tr(lang, "Stretch to screen")).shortcut_text("Ctrl+S"))
                 .clicked()
             {
                 *action = Some(SourceAction::ApplyTransform {
@@ -1042,7 +1052,7 @@ fn attach_source_context_menu(
                 ui.close();
             }
             if ui
-                .add(Button::new("Center to screen").shortcut_text("Ctrl+D"))
+                .add(Button::new(tr(lang, "Center to screen")).shortcut_text("Ctrl+D"))
                 .clicked()
             {
                 *action = Some(SourceAction::ApplyTransform {
@@ -1051,14 +1061,14 @@ fn attach_source_context_menu(
                 });
                 ui.close();
             }
-            if ui.button("Center Horizontally").clicked() {
+            if ui.button(tr(lang, "Center Horizontally")).clicked() {
                 *action = Some(SourceAction::ApplyTransform {
                     item_id,
                     transform: TransformAction::CenterHorizontally,
                 });
                 ui.close();
             }
-            if ui.button("Center Vertically").clicked() {
+            if ui.button(tr(lang, "Center Vertically")).clicked() {
                 *action = Some(SourceAction::ApplyTransform {
                     item_id,
                     transform: TransformAction::CenterVertically,
@@ -1069,15 +1079,15 @@ fn attach_source_context_menu(
 
         // Order -> Up, Down, Top, Bottom.
         if !is_child {
-            ui.menu_button("Order", |ui| {
-                if ui.button("Move Up").clicked() {
+            ui.menu_button(tr(lang, "Order"), |ui| {
+                if ui.button(tr(lang, "Move Up")).clicked() {
                     *action = Some(SourceAction::Reorder {
                         item_id,
                         movement: OrderMove::Up,
                     });
                     ui.close();
                 }
-                if ui.button("Move Down").clicked() {
+                if ui.button(tr(lang, "Move Down")).clicked() {
                     *action = Some(SourceAction::Reorder {
                         item_id,
                         movement: OrderMove::Down,
@@ -1085,14 +1095,14 @@ fn attach_source_context_menu(
                     ui.close();
                 }
                 ui.separator();
-                if ui.button("Move to Top").clicked() {
+                if ui.button(tr(lang, "Move to Top")).clicked() {
                     *action = Some(SourceAction::Reorder {
                         item_id,
                         movement: OrderMove::Top,
                     });
                     ui.close();
                 }
-                if ui.button("Move to Bottom").clicked() {
+                if ui.button(tr(lang, "Move to Bottom")).clicked() {
                     *action = Some(SourceAction::Reorder {
                         item_id,
                         movement: OrderMove::Bottom,
@@ -1103,10 +1113,10 @@ fn attach_source_context_menu(
         }
 
         // Scale Filtering -> Disable, Point, Bicubic, Bilinear, Area, Lanczos.
-        ui.menu_button("Scale Filtering", |ui| {
+        ui.menu_button(tr(lang, "Scale Filtering"), |ui| {
             for &(scale_filter, label) in &SCALE_FILTER_OPTIONS {
                 if ui
-                    .selectable_label(current_scale == scale_filter, label)
+                    .selectable_label(current_scale == scale_filter, tr(lang, label))
                     .clicked()
                 {
                     *action = Some(SourceAction::SetScaleFilter {
@@ -1119,10 +1129,10 @@ fn attach_source_context_menu(
         });
 
         // Blending Mode -> Normal, Additive, Subtract, Screen, Multiply, Lighten, Darken.
-        ui.menu_button("Blending Mode", |ui| {
+        ui.menu_button(tr(lang, "Blending Mode"), |ui| {
             for &(blend_mode, label) in &BLEND_MODE_OPTIONS {
                 if ui
-                    .selectable_label(current_blend == blend_mode, label)
+                    .selectable_label(current_blend == blend_mode, tr(lang, label))
                     .clicked()
                 {
                     *action = Some(SourceAction::SetBlendMode {
@@ -1135,10 +1145,10 @@ fn attach_source_context_menu(
         });
 
         // Blending Method -> Default, SRGB Off.
-        ui.menu_button("Blending Method", |ui| {
+        ui.menu_button(tr(lang, "Blending Method"), |ui| {
             for &(blend_method, label) in &BLEND_METHOD_OPTIONS {
                 if ui
-                    .selectable_label(current_method == blend_method, label)
+                    .selectable_label(current_method == blend_method, tr(lang, label))
                     .clicked()
                 {
                     *action = Some(SourceAction::SetBlendMethod {
@@ -1152,14 +1162,14 @@ fn attach_source_context_menu(
 
         ui.separator();
 
-        if ui.button("Screenshot (Source)").clicked() {
+        if ui.button(tr(lang, "Screenshot (Source)")).clicked() {
             *action = Some(SourceAction::ScreenshotSource(source_id));
             ui.close();
         }
 
         ui.separator();
 
-        if ui.button("Rename").clicked() {
+        if ui.button(tr(lang, "Rename")).clicked() {
             *action = Some(SourceAction::StartRename {
                 item_id,
                 current_name: name.clone(),
@@ -1167,7 +1177,7 @@ fn attach_source_context_menu(
             ui.close();
         }
         if ui
-            .add_enabled(!is_child, Button::new("Remove"))
+            .add_enabled(!is_child, Button::new(tr(lang, "Remove")))
             .clicked()
         {
             *action = Some(SourceAction::RemoveItem(item_id));
@@ -1176,11 +1186,11 @@ fn attach_source_context_menu(
 
         ui.separator();
 
-        if ui.button("Filters").clicked() {
+        if ui.button(tr(lang, "Filters")).clicked() {
             *action = Some(SourceAction::OpenFilters(source_id));
             ui.close();
         }
-        if ui.button("Properties").clicked() {
+        if ui.button(tr(lang, "Properties")).clicked() {
             *action = Some(SourceAction::OpenProperties(source_id));
             ui.close();
         }
@@ -1231,18 +1241,20 @@ fn color_preset_menu_item(
 /// Renders the complete alphabetical OBS Studio 32.0.2 `+` Add Source menu entries.
 fn render_add_source_menu_items(ui: &mut egui::Ui, action: &mut Option<SourceAction>) {
     ui.set_min_width(226.0);
+    let lang = active_language(ui.ctx());
     let builtin_descs = SourceRegistry::descriptors();
 
     for &(type_id, display_name) in &OBS_ADD_SOURCE_ENTRIES {
         let tip = builtin_descs
             .iter()
             .find(|d| d.type_id == type_id)
-            .map(|d| d.description);
+            .map(|d| tr(lang, d.description));
         let icon = icon_for_source_type(type_id);
-        if add_source_menu_item(ui, icon, display_name, tip).clicked() {
+        let localized_name = tr(lang, display_name);
+        if add_source_menu_item(ui, icon, localized_name, tip).clicked() {
             *action = Some(SourceAction::AddNewSource {
                 type_id: type_id.to_owned(),
-                display_name: display_name.to_owned(),
+                display_name: localized_name.to_owned(),
             });
             ui.close();
         }
@@ -1254,15 +1266,16 @@ fn render_add_source_menu_items(ui: &mut egui::Ui, action: &mut Option<SourceAct
         let tip = builtin_descs
             .iter()
             .find(|d| d.type_id == type_id)
-            .map(|d| d.description);
+            .map(|d| tr(lang, d.description));
         let icon = icon_for_source_type(type_id);
-        if add_source_menu_item(ui, icon, display_name, tip).clicked() {
+        let localized_name = tr(lang, display_name);
+        if add_source_menu_item(ui, icon, localized_name, tip).clicked() {
             if type_id == "group" {
                 *action = Some(SourceAction::CreateEmptyGroup);
             } else {
                 *action = Some(SourceAction::AddNewSource {
                     type_id: type_id.to_owned(),
-                    display_name: display_name.to_owned(),
+                    display_name: localized_name.to_owned(),
                 });
             }
             ui.close();
@@ -1313,6 +1326,7 @@ fn render_bottom_toolbar(
     action: &mut Option<SourceAction>,
 ) {
     let palette = theme::active_palette(ui.ctx());
+    let lang = active_language(ui.ctx());
     let primary_selected = selected_top_level.first().copied();
     let has_selection = !selected_top_level.is_empty();
 
@@ -1321,7 +1335,13 @@ fn render_bottom_toolbar(
         let icon_btn = Vec2::new(24.0, 22.0);
 
         // 1. Plus — Add Source popup listing all OBS 32 source types alphabetically.
-        let add_btn = flat_icon_button(ui, icon_btn, Icon::Plus, palette.text, "Add Source");
+        let add_btn = flat_icon_button(
+            ui,
+            icon_btn,
+            Icon::Plus,
+            palette.text,
+            tr(lang, "Add Source"),
+        );
 
         let add_popup_id = ui.scope_id().with("robs_add_source_popup");
         Popup::from_toggle_button_response(&add_btn)
@@ -1344,7 +1364,7 @@ fn render_bottom_toolbar(
                     icon_btn,
                     Icon::Trash,
                     remove_tint,
-                    "Remove Selected Source(s)",
+                    tr(lang, "Remove Selected Source(s)"),
                 )
             })
             .inner
@@ -1368,7 +1388,7 @@ fn render_bottom_toolbar(
                     icon_btn,
                     Icon::Gear,
                     primary_tint,
-                    "Open Source Properties",
+                    tr(lang, "Open Source Properties"),
                 )
             })
             .inner
@@ -1382,7 +1402,13 @@ fn render_bottom_toolbar(
         // 4. ArrowUp — Move Source Up.
         if ui
             .add_enabled_ui(has_primary, |ui| {
-                flat_icon_button(ui, icon_btn, Icon::ArrowUp, primary_tint, "Move Source Up")
+                flat_icon_button(
+                    ui,
+                    icon_btn,
+                    Icon::ArrowUp,
+                    primary_tint,
+                    tr(lang, "Move Source Up"),
+                )
             })
             .inner
             .clicked()
@@ -1403,7 +1429,7 @@ fn render_bottom_toolbar(
                     icon_btn,
                     Icon::ArrowDown,
                     primary_tint,
-                    "Move Source Down",
+                    tr(lang, "Move Source Down"),
                 )
             })
             .inner
@@ -1519,6 +1545,7 @@ fn apply_source_action(
             }
         }
         SourceAction::CreateEmptyGroup => {
+            let lang = active_language(ui.ctx());
             let group_name = {
                 let mut engine = runtime.engine.write();
                 let existing: Vec<String> = engine
@@ -1527,7 +1554,7 @@ fn apply_source_action(
                     .iter()
                     .map(|s| s.name.clone())
                     .collect();
-                let name = next_unique_source_name(&existing, "Group");
+                let name = next_unique_source_name(&existing, tr(lang, "Group"));
                 if let Ok(group_src_id) =
                     engine.create_source("group", &name, SourceKind::Group, SourceCaps::VIDEO)
                 {
@@ -1545,7 +1572,11 @@ fn apply_source_action(
                 }
             };
             if let Some(name) = group_name {
-                ui_state.set_status(format!("Created group: {name}"));
+                ui_state.set_status(if lang.is_zh() {
+                    format!("已创建分组：{name}")
+                } else {
+                    format!("Created group: {name}")
+                });
             }
         }
         SourceAction::Ungroup(item_id) => {
@@ -1595,13 +1626,14 @@ fn apply_source_action(
             paste_transform_to_selected(runtime, ui_state);
         }
         SourceAction::ApplyTransform { item_id, transform } => {
+            let lang = active_language(ui.ctx());
             ensure_item_selected(runtime, scene_id, item_id);
             let updated = {
                 let mut engine = runtime.engine.write();
                 apply_transform_action(&mut engine, transform)
             };
             if updated > 0 {
-                ui_state.set_status(transform.status_label());
+                ui_state.set_status(tr(lang, transform.status_label()));
             }
         }
         SourceAction::Reorder { item_id, movement } => {
@@ -1645,12 +1677,18 @@ fn apply_source_action(
             }
         }
         SourceAction::ScreenshotSource(source_id) => {
+            let lang = active_language(ui.ctx());
             match runtime.save_source_screenshot(source_id) {
-                Ok(path) => ui_state.set_status(format!(
-                    "Saved source screenshot: {}",
-                    Path::new(&path).display()
-                )),
-                Err(err) => ui_state.set_status(format!("Screenshot failed: {err}")),
+                Ok(path) => ui_state.set_status(if lang.is_zh() {
+                    format!("已保存来源截图：{}", Path::new(&path).display())
+                } else {
+                    format!("Saved source screenshot: {}", Path::new(&path).display())
+                }),
+                Err(err) => ui_state.set_status(if lang.is_zh() {
+                    format!("截图失败：{err}")
+                } else {
+                    format!("Screenshot failed: {err}")
+                }),
             }
         }
         SourceAction::RemoveItem(item_id) => {
@@ -1695,8 +1733,13 @@ fn apply_source_action(
                         }
                     }
                 }
+                let lang = active_language(ui.ctx());
                 ui_state.properties_source = Some(source_id);
-                ui_state.set_status(format!("Added source: {display_name}"));
+                ui_state.set_status(if lang.is_zh() {
+                    format!("已添加来源：{display_name}")
+                } else {
+                    format!("Added source: {display_name}")
+                });
             }
         }
     }

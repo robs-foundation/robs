@@ -11,6 +11,7 @@
 use egui::{Color32, RichText, Sense, Stroke, StrokeKind, Vec2};
 use robs_core::{Alignment, BoundsType, SceneId, SceneItemId, Transform2D};
 
+use crate::i18n::{active_language, tr};
 use crate::runtime::StudioRuntime;
 use crate::state::UiState;
 use crate::theme::{PRIMARY, TEXT_MUTED, YELLOW};
@@ -130,12 +131,13 @@ pub fn render_transform_dialog(
         })
     };
 
+    let lang = active_language(ctx);
     let mut open = ui_state.show_transform_dialog;
     let mut close_clicked = false;
     let mut reset_clicked = false;
     let mut updated_transform: Option<(SceneId, SceneItemId, Transform2D)> = None;
 
-    egui::Window::new("Scene Item Transform")
+    egui::Window::new(tr(lang, "Scene Item Transform"))
         .id(egui::Id::unique("robs_edit_transform_window"))
         .open(&mut open)
         .resizable(true)
@@ -154,13 +156,13 @@ pub fn render_transform_dialog(
                     ui.horizontal_centered(|ui| {
                         let can_reset = selected.as_ref().is_some_and(|s| !s.locked);
                         if ui
-                            .add_enabled(can_reset, egui::Button::new("Reset"))
+                            .add_enabled(can_reset, egui::Button::new(tr(lang, "Reset")))
                             .clicked()
                         {
                             reset_clicked = true;
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Close").clicked() {
+                            if ui.button(tr(lang, "Close")).clicked() {
                                 close_clicked = true;
                             }
                         });
@@ -173,8 +175,11 @@ pub fn render_transform_dialog(
                 let Some(sel) = &selected else {
                     ui.centered_and_justified(|ui| {
                         ui.label(
-                            RichText::new("Select a scene item in the canvas or Sources dock to edit its transform.")
-                                .color(TEXT_MUTED),
+                            RichText::new(tr(
+                                lang,
+                                "Select a scene item in the canvas or Sources dock to edit its transform.",
+                            ))
+                            .color(TEXT_MUTED),
                         );
                     });
                     return;
@@ -183,7 +188,7 @@ pub fn render_transform_dialog(
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(&sel.name).strong());
                     if sel.locked {
-                        ui.label(RichText::new("(Locked)").small().color(YELLOW));
+                        ui.label(RichText::new(tr(lang, "(Locked)")).small().color(YELLOW));
                     }
                 });
                 ui.separator();
@@ -199,7 +204,9 @@ pub fn render_transform_dialog(
                             // Card 1: Position, Rotation, Scale & 3x3 Positional Alignment
                             egui::Frame::group(ui.style()).show(ui, |ui| {
                                 ui.set_min_width((ui.available_width() - 2.0).max(0.0));
-                                ui.label(RichText::new("Position, Rotation & Scale").strong());
+                                ui.label(
+                                    RichText::new(tr(lang, "Position, Rotation & Scale")).strong(),
+                                );
                                 ui.add_space(4.0);
 
                                 ui.horizontal(|ui| {
@@ -207,7 +214,7 @@ pub fn render_transform_dialog(
                                         .num_columns(3)
                                         .spacing([10.0, 6.0])
                                         .show(ui, |ui| {
-                                            ui.label("Position:");
+                                            ui.label(tr(lang, "Position:"));
                                             changed |= ui
                                                 .add(
                                                     egui::DragValue::new(&mut tf.pos.x)
@@ -228,7 +235,7 @@ pub fn render_transform_dialog(
                                                 .changed();
                                             ui.end_row();
 
-                                            ui.label("Scale:");
+                                            ui.label(tr(lang, "Scale:"));
                                             changed |= ui
                                                 .add(
                                                     egui::DragValue::new(&mut tf.scale.x)
@@ -247,7 +254,7 @@ pub fn render_transform_dialog(
                                                 .changed();
                                             ui.end_row();
 
-                                            ui.label("Rotation:");
+                                            ui.label(tr(lang, "Rotation:"));
                                             changed |= ui
                                                 .add(
                                                     egui::DragValue::new(&mut tf.rot_deg)
@@ -258,11 +265,11 @@ pub fn render_transform_dialog(
                                                 )
                                                 .changed();
                                             ui.horizontal(|ui| {
-                                                if ui.small_button("Flip H").clicked() {
+                                                if ui.small_button(tr(lang, "Flip H")).clicked() {
                                                     tf.flip_horizontal();
                                                     changed = true;
                                                 }
-                                                if ui.small_button("Flip V").clicked() {
+                                                if ui.small_button(tr(lang, "Flip V")).clicked() {
                                                     tf.flip_vertical();
                                                     changed = true;
                                                 }
@@ -273,7 +280,9 @@ pub fn render_transform_dialog(
                                     ui.add_space(12.0);
                                     ui.vertical(|ui| {
                                         ui.label(
-                                            RichText::new("Alignment").small().color(TEXT_MUTED),
+                                            RichText::new(tr(lang, "Alignment"))
+                                                .small()
+                                                .color(TEXT_MUTED),
                                         );
                                         if render_alignment_grid(
                                             ui,
@@ -291,7 +300,7 @@ pub fn render_transform_dialog(
                             // Card 2: Bounding Box & 3x3 Bounds Alignment
                             egui::Frame::group(ui.style()).show(ui, |ui| {
                                 ui.set_min_width((ui.available_width() - 2.0).max(0.0));
-                                ui.label(RichText::new("Bounding Box").strong());
+                                ui.label(RichText::new(tr(lang, "Bounding Box")).strong());
                                 ui.add_space(4.0);
 
                                 ui.horizontal(|ui| {
@@ -300,9 +309,12 @@ pub fn render_transform_dialog(
                                             .num_columns(2)
                                             .spacing([10.0, 6.0])
                                             .show(ui, |ui| {
-                                                ui.label("Type:");
+                                                ui.label(tr(lang, "Type:"));
                                                 egui::ComboBox::from_id_salt("transform_bounds_type")
-                                                    .selected_text(bounds_type_label(tf.bounds_type))
+                                                    .selected_text(tr(
+                                                        lang,
+                                                        bounds_type_label(tf.bounds_type),
+                                                    ))
                                                     .width(190.0)
                                                     .show_ui(ui, |ui| {
                                                         for &(bt, label) in ALL_BOUNDS_TYPES {
@@ -310,7 +322,7 @@ pub fn render_transform_dialog(
                                                                 .selectable_value(
                                                                     &mut tf.bounds_type,
                                                                     bt,
-                                                                    label,
+                                                                    tr(lang, label),
                                                                 )
                                                                 .changed()
                                                             {
@@ -321,7 +333,7 @@ pub fn render_transform_dialog(
                                                 ui.end_row();
 
                                                 let has_bounds = tf.bounds_type != BoundsType::None;
-                                                ui.label("Size:");
+                                                ui.label(tr(lang, "Size:"));
                                                 ui.add_enabled_ui(has_bounds, |ui| {
                                                     ui.horizontal(|ui| {
                                                         changed |= ui
@@ -355,7 +367,7 @@ pub fn render_transform_dialog(
                                             if ui
                                                 .checkbox(
                                                     &mut tf.crop_to_bounds,
-                                                    "Crop to Bounding Box",
+                                                    tr(lang, "Crop to Bounding Box"),
                                                 )
                                                 .changed()
                                             {
@@ -368,7 +380,7 @@ pub fn render_transform_dialog(
                                     ui.add_enabled_ui(tf.bounds_type != BoundsType::None, |ui| {
                                         ui.vertical(|ui| {
                                             ui.label(
-                                                RichText::new("Bounds Align")
+                                                RichText::new(tr(lang, "Bounds Align"))
                                                     .small()
                                                     .color(TEXT_MUTED),
                                             );
@@ -389,14 +401,14 @@ pub fn render_transform_dialog(
                             // Card 3: Crop Left / Right / Top / Bottom
                             egui::Frame::group(ui.style()).show(ui, |ui| {
                                 ui.set_min_width((ui.available_width() - 2.0).max(0.0));
-                                ui.label(RichText::new("Crop").strong());
+                                ui.label(RichText::new(tr(lang, "Crop")).strong());
                                 ui.add_space(4.0);
 
                                 egui::Grid::new("transform_crop_grid")
                                     .num_columns(4)
                                     .spacing([10.0, 6.0])
                                     .show(ui, |ui| {
-                                        ui.label("Left:");
+                                        ui.label(tr(lang, "Left:"));
                                         changed |= ui
                                             .add(
                                                 egui::DragValue::new(&mut tf.crop.left)
@@ -405,7 +417,7 @@ pub fn render_transform_dialog(
                                                     .suffix(" px"),
                                             )
                                             .changed();
-                                        ui.label("Right:");
+                                        ui.label(tr(lang, "Right:"));
                                         changed |= ui
                                             .add(
                                                 egui::DragValue::new(&mut tf.crop.right)
@@ -416,7 +428,7 @@ pub fn render_transform_dialog(
                                             .changed();
                                         ui.end_row();
 
-                                        ui.label("Top:");
+                                        ui.label(tr(lang, "Top:"));
                                         changed |= ui
                                             .add(
                                                 egui::DragValue::new(&mut tf.crop.top)
@@ -425,7 +437,7 @@ pub fn render_transform_dialog(
                                                     .suffix(" px"),
                                             )
                                             .changed();
-                                        ui.label("Bottom:");
+                                        ui.label(tr(lang, "Bottom:"));
                                         changed |= ui
                                             .add(
                                                 egui::DragValue::new(&mut tf.crop.bottom)
@@ -469,6 +481,7 @@ fn render_alignment_grid(
     grid_id: &str,
     alignment: &mut Alignment,
 ) -> bool {
+    let lang = active_language(ui.ctx());
     let mut changed = false;
     let active_cell = alignment_to_grid_cell(*alignment);
 
@@ -521,7 +534,7 @@ fn render_alignment_grid(
                     };
                     ui.painter().circle_filled(dot_pos, 2.5, dot_color);
 
-                    let resp = resp.on_hover_text(tooltip);
+                    let resp = resp.on_hover_text(tr(lang, tooltip));
                     if resp.clicked() && *alignment != cell_align {
                         *alignment = cell_align;
                         changed = true;

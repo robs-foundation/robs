@@ -17,6 +17,7 @@ use robs_core::SourceRecord;
 use robs_migrate::{MigrationReport, ObsInstallation, detect_obs_installation, inspect_obs_dir};
 use robs_sources::SourceRegistry;
 
+use crate::i18n::{active_language, tr};
 use crate::icons::{Icon, icon_for_source_type, paint_icon};
 use crate::runtime::StudioRuntime;
 use crate::state::UiState;
@@ -106,11 +107,12 @@ pub fn render_obs_import_dialog(
         }
     }
 
+    let lang = active_language(ctx);
     let mut open = ui_state.show_obs_import;
     let mut close_clicked = false;
     let mut run_migration = false;
 
-    egui::Window::new("Import Legacy OBS Studio Settings")
+    egui::Window::new(tr(lang, "Import Legacy OBS Studio Settings"))
         .id(egui::Id::unique("robs_obs_import_window"))
         .open(&mut open)
         .resizable(true)
@@ -129,14 +131,18 @@ pub fn render_obs_import_dialog(
                     ui.horizontal_centered(|ui| {
                         let can_migrate = !ui_state.obs_import_custom_path.trim().is_empty();
                         let migrate_btn = egui::Button::new(
-                            RichText::new("Migrate OBS Settings to ROBS (Non-Destructive)").strong(),
+                            RichText::new(tr(
+                                lang,
+                                "Migrate OBS Settings to ROBS (Non-Destructive)",
+                            ))
+                            .strong(),
                         )
                         .fill(PRIMARY);
                         if ui.add_enabled(can_migrate, migrate_btn).clicked() {
                             run_migration = true;
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Close").clicked() {
+                            if ui.button(tr(lang, "Close")).clicked() {
                                 close_clicked = true;
                             }
                         });
@@ -151,9 +157,10 @@ pub fn render_obs_import_dialog(
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             ui.label(
-                                RichText::new(
+                                RichText::new(tr(
+                                    lang,
                                     "Imports your existing OBS Studio global settings, profiles, and scene collections into ROBS. Your original OBS Studio folder is strictly read-only and will never be modified.",
-                                )
+                                ))
                                 .color(TEXT_MUTED),
                             );
                             ui.add_space(8.0);
@@ -173,7 +180,8 @@ pub fn render_obs_import_dialog(
                                         PRIMARY_LIGHTER,
                                     );
                                     ui.label(
-                                        RichText::new("OBS Studio Configuration Folder").strong(),
+                                        RichText::new(tr(lang, "OBS Studio Configuration Folder"))
+                                            .strong(),
                                     );
                                 });
                                 ui.add_space(4.0);
@@ -185,10 +193,13 @@ pub fn render_obs_import_dialog(
                                                 &mut ui_state.obs_import_custom_path,
                                             )
                                             .desired_width(edit_w)
-                                            .hint_text("Path to obs-studio config folder..."),
+                                            .hint_text(tr(
+                                                lang,
+                                                "Path to obs-studio config folder...",
+                                            )),
                                         )
                                         .changed();
-                                    if ui.button("Browse...").clicked() {
+                                    if ui.button(tr(lang, "Browse...")).clicked() {
                                         if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                                             ui_state.obs_import_custom_path =
                                                 dir.display().to_string();
@@ -198,7 +209,7 @@ pub fn render_obs_import_dialog(
                                             );
                                         }
                                     }
-                                    if ui.button("Auto-Detect").clicked() {
+                                    if ui.button(tr(lang, "Auto-Detect")).clicked() {
                                         if let Some(install) = detect_obs_installation() {
                                             ui_state.obs_import_custom_path =
                                                 install.config_root.display().to_string();
@@ -207,7 +218,11 @@ pub fn render_obs_import_dialog(
                                         } else {
                                             scan.installation = None;
                                             scan.inspect_error = Some(
-                                                "No standard legacy OBS Studio installation was found on this system. Use Browse... to pick a folder manually.".to_owned(),
+                                                tr(
+                                                    lang,
+                                                    "No standard legacy OBS Studio installation was found on this system. Use Browse... to pick a folder manually.",
+                                                )
+                                                .to_owned(),
                                             );
                                         }
                                     }
@@ -221,7 +236,10 @@ pub fn render_obs_import_dialog(
                                 ui.add_space(4.0);
                                 ui.checkbox(
                                     &mut scan.import_secrets,
-                                    "Also import stream keys & WebSocket credentials (off by default for security)",
+                                    tr(
+                                        lang,
+                                        "Also import stream keys & WebSocket credentials (off by default for security)",
+                                    ),
                                 );
                             });
 
@@ -237,26 +255,31 @@ pub fn render_obs_import_dialog(
                                 egui::Frame::group(ui.style()).show(ui, |ui| {
                                     ui.set_width(ui.available_width());
                                     ui.label(
-                                        RichText::new("Discovered Legacy OBS Content").strong(),
+                                        RichText::new(tr(lang, "Discovered Legacy OBS Content"))
+                                            .strong(),
                                     );
                                     ui.add_space(4.0);
 
                                     ui.horizontal(|ui| {
-                                        ui.label("Config Files:");
+                                        ui.label(tr(lang, "Config Files:"));
                                         badge(ui, "global.ini", install.has_global_ini);
                                         badge(ui, "user.ini", install.has_user_ini);
                                     });
                                     ui.add_space(4.0);
 
                                     ui.label(
-                                        RichText::new(format!(
-                                            "Profiles ({}):",
-                                            install.profiles.len()
-                                        ))
+                                        RichText::new(if lang.is_zh() {
+                                            format!("配置文件 ({})：", install.profiles.len())
+                                        } else {
+                                            format!("Profiles ({}):", install.profiles.len())
+                                        })
                                         .strong(),
                                     );
                                     if install.profiles.is_empty() {
-                                        ui.label(RichText::new("  None found").color(TEXT_MUTED));
+                                        ui.label(
+                                            RichText::new(format!("  {}", tr(lang, "None found")))
+                                                .color(TEXT_MUTED),
+                                        );
                                     } else {
                                         for p in &install.profiles {
                                             let svc_tag = if p.has_service_json {
@@ -273,14 +296,21 @@ pub fn render_obs_import_dialog(
 
                                     ui.add_space(4.0);
                                     ui.label(
-                                        RichText::new(format!(
-                                            "Scene Collections ({}):",
-                                            install.collections.len()
-                                        ))
+                                        RichText::new(if lang.is_zh() {
+                                            format!("场景集合 ({})：", install.collections.len())
+                                        } else {
+                                            format!(
+                                                "Scene Collections ({}):",
+                                                install.collections.len()
+                                            )
+                                        })
                                         .strong(),
                                     );
                                     if install.collections.is_empty() {
-                                        ui.label(RichText::new("  None found").color(TEXT_MUTED));
+                                        ui.label(
+                                            RichText::new(format!("  {}", tr(lang, "None found")))
+                                                .color(TEXT_MUTED),
+                                        );
                                     } else {
                                         for c in &install.collections {
                                             ui.label(format!(
@@ -296,9 +326,10 @@ pub fn render_obs_import_dialog(
                                 egui::Frame::group(ui.style()).show(ui, |ui| {
                                     ui.set_width(ui.available_width());
                                     ui.label(
-                                        RichText::new(
+                                        RichText::new(tr(
+                                            lang,
                                             "No legacy OBS Studio installation detected automatically. Click Browse... to choose an obs-studio configuration directory.",
-                                        )
+                                        ))
                                         .color(TEXT_MUTED),
                                     );
                                 });
@@ -310,7 +341,12 @@ pub fn render_obs_import_dialog(
                                 egui::Frame::group(ui.style()).show(ui, |ui| {
                                     ui.set_width(ui.available_width());
                                     ui.label(
-                                        RichText::new(format!("Migration Error: {err}")).color(RED),
+                                        RichText::new(if lang.is_zh() {
+                                            format!("迁移错误：{err}")
+                                        } else {
+                                            format!("Migration Error: {err}")
+                                        })
+                                        .color(RED),
                                     );
                                 });
                             }
@@ -331,11 +367,19 @@ pub fn render_obs_import_dialog(
         let obs_path = PathBuf::from(ui_state.obs_import_custom_path.trim());
         match runtime.run_obs_migration_with_secrets(&obs_path, scan.import_secrets) {
             Ok(report) => {
-                let summary = format!(
-                    "Migrated {} profile(s) and {} scene collection(s) from OBS Studio",
-                    report.profiles_migrated.len(),
-                    report.collections_migrated.len()
-                );
+                let summary = if lang.is_zh() {
+                    format!(
+                        "已从 OBS Studio 迁移 {} 个配置文件和 {} 个场景集合",
+                        report.profiles_migrated.len(),
+                        report.collections_migrated.len()
+                    )
+                } else {
+                    format!(
+                        "Migrated {} profile(s) and {} scene collection(s) from OBS Studio",
+                        report.profiles_migrated.len(),
+                        report.collections_migrated.len()
+                    )
+                };
                 ui_state.last_migration_report = Some(report);
                 ui_state.set_status(summary);
                 scan.migrate_error = None;
@@ -408,56 +452,81 @@ fn badge(ui: &mut egui::Ui, label: &str, present: bool) {
 }
 
 fn render_migration_report(ui: &mut egui::Ui, report: &MigrationReport) {
+    let lang = active_language(ui.ctx());
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new("Migration Complete").strong().color(GREEN));
+        ui.label(RichText::new(tr(lang, "Migration Complete")).strong().color(GREEN));
         ui.label(
-            RichText::new(format!("Destination: {}", report.robs_root.display()))
-                .small()
-                .color(TEXT_MUTED),
+            RichText::new(if lang.is_zh() {
+                format!("目标路径：{}", report.robs_root.display())
+            } else {
+                format!("Destination: {}", report.robs_root.display())
+            })
+            .small()
+            .color(TEXT_MUTED),
         );
         ui.add_space(4.0);
 
-        ui.label(format!(
-            "- Global Config: {}",
-            if report.global_migrated {
-                "Migrated"
-            } else {
-                "Skipped / Unchanged"
-            }
-        ));
-        ui.label(format!(
-            "- Profiles Migrated: {} ({})",
-            report.profiles_migrated.len(),
-            if report.profiles_migrated.is_empty() {
-                "none".to_owned()
-            } else {
-                report.profiles_migrated.join(", ")
-            }
-        ));
-        ui.label(format!(
-            "- Scene Collections Migrated: {}",
-            report.collections_migrated.len()
-        ));
+        let global_status = if report.global_migrated {
+            tr(lang, "Migrated")
+        } else {
+            tr(lang, "Skipped / Unchanged")
+        };
+        ui.label(if lang.is_zh() {
+            format!("- 全局配置：{global_status}")
+        } else {
+            format!("- Global Config: {global_status}")
+        });
+        let prof_list = if report.profiles_migrated.is_empty() {
+            tr(lang, "none").to_owned()
+        } else {
+            report.profiles_migrated.join(", ")
+        };
+        ui.label(if lang.is_zh() {
+            format!("- 已迁移配置文件：{} ({prof_list})", report.profiles_migrated.len())
+        } else {
+            format!("- Profiles Migrated: {} ({prof_list})", report.profiles_migrated.len())
+        });
+        ui.label(if lang.is_zh() {
+            format!("- 已迁移场景集合：{}", report.collections_migrated.len())
+        } else {
+            format!("- Scene Collections Migrated: {}", report.collections_migrated.len())
+        });
 
         for (name, stats) in &report.collections_migrated {
-            ui.label(
-                RichText::new(format!(
+            let line = if lang.is_zh() {
+                format!(
+                    "    - {name}：{} 个场景、{} 个来源、{} 个编组、{} 个滤镜、{} 个转场",
+                    stats.scenes_imported,
+                    stats.sources_imported,
+                    stats.groups_imported,
+                    stats.filters_imported,
+                    stats.transitions_imported
+                )
+            } else {
+                format!(
                     "    - {name}: {} scenes, {} sources, {} groups, {} filters, {} transitions",
                     stats.scenes_imported,
                     stats.sources_imported,
                     stats.groups_imported,
                     stats.filters_imported,
                     stats.transitions_imported
-                ))
-                .small(),
-            );
+                )
+            };
+            ui.label(RichText::new(line).small());
             if !stats.unmapped_plugin_sources.is_empty() {
                 ui.label(
-                    RichText::new(format!(
-                        "      Preserved plugin source IDs: {}",
-                        stats.unmapped_plugin_sources.join(", ")
-                    ))
+                    RichText::new(if lang.is_zh() {
+                        format!(
+                            "      已保留的插件来源 ID：{}",
+                            stats.unmapped_plugin_sources.join(", ")
+                        )
+                    } else {
+                        format!(
+                            "      Preserved plugin source IDs: {}",
+                            stats.unmapped_plugin_sources.join(", ")
+                        )
+                    })
                     .small()
                     .color(YELLOW),
                 );
@@ -467,9 +536,13 @@ fn render_migration_report(ui: &mut egui::Ui, report: &MigrationReport) {
         if !report.warnings.is_empty() {
             ui.add_space(6.0);
             ui.label(
-                RichText::new(format!("Warnings ({}):", report.warnings.len()))
-                    .strong()
-                    .color(YELLOW),
+                RichText::new(if lang.is_zh() {
+                    format!("警告 ({})：", report.warnings.len())
+                } else {
+                    format!("Warnings ({}):", report.warnings.len())
+                })
+                .strong()
+                .color(YELLOW),
             );
             for w in &report.warnings {
                 ui.horizontal(|ui| {
@@ -493,14 +566,15 @@ pub fn render_add_source_modal(
     let Some(type_id) = ui_state.add_source_modal.clone() else {
         return;
     };
+    let lang = active_language(ctx);
 
     if ui_state.add_source_name_buf.trim().is_empty() {
         let engine = runtime.engine.read();
-        let base = default_source_display_name(&type_id);
+        let base = tr(lang, default_source_display_name(&type_id));
         ui_state.add_source_name_buf = unique_source_name(base, &engine.collection.sources);
     }
 
-    let type_label = default_source_display_name(&type_id);
+    let type_label = tr(lang, default_source_display_name(&type_id));
     let trimmed = ui_state.add_source_name_buf.trim().to_owned();
     let is_duplicate = {
         let engine = runtime.engine.read();
@@ -512,7 +586,13 @@ pub fn render_add_source_modal(
     let mut confirmed = false;
     let mut cancelled = false;
 
-    egui::Window::new(format!("Create / Select Source - {type_label}"))
+    let win_title = if lang.is_zh() {
+        format!("创建 / 选择来源 - {type_label}")
+    } else {
+        format!("Create / Select Source - {type_label}")
+    };
+
+    egui::Window::new(win_title)
         .id(egui::Id::unique("robs_add_source_modal"))
         .open(&mut open)
         .resizable(false)
@@ -530,12 +610,12 @@ pub fn render_add_source_modal(
                     icon_for_source_type(&type_id),
                     PRIMARY_LIGHTER,
                 );
-                ui.label("Create new:");
+                ui.label(tr(lang, "Create new:"));
             });
             let resp = ui.add(
                 egui::TextEdit::singleline(&mut ui_state.add_source_name_buf)
                     .desired_width(f32::INFINITY)
-                    .hint_text("Enter source name..."),
+                    .hint_text(tr(lang, "Enter source name...")),
             );
             if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && can_confirm {
                 confirmed = true;
@@ -543,13 +623,13 @@ pub fn render_add_source_modal(
 
             if trimmed.is_empty() {
                 ui.label(
-                    RichText::new("Source name cannot be empty.")
+                    RichText::new(tr(lang, "Source name cannot be empty."))
                         .small()
                         .color(RED),
                 );
             } else if is_duplicate {
                 ui.label(
-                    RichText::new("A source with this name already exists.")
+                    RichText::new(tr(lang, "A source with this name already exists."))
                         .small()
                         .color(RED),
                 );
@@ -559,10 +639,11 @@ pub fn render_add_source_modal(
 
             ui.separator();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Cancel").clicked() {
+                if ui.button(tr(lang, "Cancel")).clicked() {
                     cancelled = true;
                 }
-                let ok_btn = egui::Button::new(RichText::new("OK").strong()).fill(PRIMARY);
+                let ok_btn =
+                    egui::Button::new(RichText::new(tr(lang, "OK")).strong()).fill(PRIMARY);
                 if ui.add_enabled(can_confirm, ok_btn).clicked() {
                     confirmed = true;
                 }
@@ -572,7 +653,11 @@ pub fn render_add_source_modal(
     if confirmed {
         if let Some(src_id) = runtime.create_and_add_source(&type_id, &trimmed) {
             ui_state.properties_source = Some(src_id);
-            ui_state.set_status(format!("Added source '{trimmed}'"));
+            ui_state.set_status(if lang.is_zh() {
+                format!("已添加来源“{trimmed}”")
+            } else {
+                format!("Added source '{trimmed}'")
+            });
         }
         ui_state.add_source_modal = None;
         ui_state.add_source_name_buf.clear();
@@ -584,10 +669,11 @@ pub fn render_add_source_modal(
 
 /// Renders the About ROBS modal dialog when `ui_state.show_about` is `true`.
 pub fn render_about_dialog(ctx: &egui::Context, ui_state: &mut UiState) {
+    let lang = active_language(ctx);
     let mut open = ui_state.show_about;
     let mut close_clicked = false;
 
-    egui::Window::new("About ROBS")
+    egui::Window::new(tr(lang, "About ROBS"))
         .id(egui::Id::unique("robs_about_window"))
         .open(&mut open)
         .resizable(false)
@@ -600,8 +686,12 @@ pub fn render_about_dialog(ctx: &egui::Context, ui_state: &mut UiState) {
                 ui.add_space(6.0);
                 ui.heading(RichText::new("ROBS - Rust Open Broadcaster Studio").strong());
                 ui.label(
-                    RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION")))
-                        .color(PRIMARY_LIGHTER),
+                    RichText::new(if lang.is_zh() {
+                        format!("版本 {}", env!("CARGO_PKG_VERSION"))
+                    } else {
+                        format!("Version {}", env!("CARGO_PKG_VERSION"))
+                    })
+                    .color(PRIMARY_LIGHTER),
                 );
                 ui.add_space(8.0);
             });
@@ -609,32 +699,42 @@ pub fn render_about_dialog(ctx: &egui::Context, ui_state: &mut UiState) {
             ui.separator();
             ui.add_space(6.0);
 
-            ui.label(
+            ui.label(tr(
+                lang,
                 "Clean-room, memory-safe rewrite of OBS Studio written entirely in Rust with zero libobs C linkage.",
-            );
+            ));
             ui.add_space(6.0);
             ui.label(
-                RichText::new(
+                RichText::new(if lang.is_zh() {
+                    "- 基于 wgpu + WGSL 的 GPU 优先合成器、混合模式、滤镜与转场\n\
+                     - 6 音轨平面 f32 音频混音器，内置 9 种 DSP 滤镜与真峰值电平表\n\
+                     - 混合分段 MP4/MOV、FLV、回放缓存与纯 Rust RTMP 推流\n\
+                     - 内置 OBS WebSocket v5 远程控制服务器\n\
+                     - 无损 1:1 旧版 OBS Studio 配置迁移工具"
+                } else {
                     "- GPU-first wgpu + WGSL compositor, blend modes, filters & transitions\n\
                      - 6-track planar f32 audio mixer with 9 DSP filters & true-peak metering\n\
                      - Hybrid Fragmented MP4/MOV, FLV, Replay Buffer & pure-Rust RTMP\n\
                      - Embedded OBS WebSocket v5 remote-control server\n\
-                     - Non-destructive 1:1 legacy OBS Studio configuration migrator",
-                )
+                     - Non-destructive 1:1 legacy OBS Studio configuration migrator"
+                })
                 .small()
                 .color(TEXT_MUTED),
             );
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("License: GPL-2.0-or-later").small());
+                ui.label(RichText::new(tr(lang, "License: GPL-2.0-or-later")).small());
                 ui.separator();
-                ui.hyperlink_to("GitHub Repository", "https://github.com/robs-foundation/robs");
+                ui.hyperlink_to(
+                    tr(lang, "GitHub Repository"),
+                    "https://github.com/robs-foundation/robs",
+                );
             });
 
             ui.add_space(10.0);
             ui.separator();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Close").clicked() {
+                if ui.button(tr(lang, "Close")).clicked() {
                     close_clicked = true;
                 }
             });

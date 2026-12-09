@@ -6,6 +6,7 @@ use egui::{
     Align2, CornerRadius, FontId, Frame, Response, ScrollArea, Sense, Stroke, StrokeKind, Vec2,
 };
 
+use crate::i18n::{active_language, tr};
 use crate::icons::{Icon, paint_icon};
 use crate::runtime::StudioRuntime;
 use crate::state::{SettingsTab, UiState};
@@ -199,6 +200,7 @@ fn render_control_square_icon_button(
 /// 6. `Settings`
 /// 7. `Exit`
 pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiState) {
+    let lang = active_language(ui.ctx());
     let snap = {
         let engine = runtime.engine.read();
         ControlsSnapshot {
@@ -226,17 +228,17 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
                     if render_control_button(
                         ui,
                         Vec2::new(full_width, CONTROL_BUTTON_HEIGHT),
-                        stream_button_label(snap.streaming),
+                        tr(lang, stream_button_label(snap.streaming)),
                         snap.streaming,
                     )
                     .clicked()
                     {
                         if snap.streaming {
                             runtime.stop_streaming();
-                            ui_state.set_status("Streaming stopped");
+                            ui_state.set_status(tr(lang, "Streaming stopped"));
                         } else {
                             match runtime.start_streaming() {
-                                Ok(()) => ui_state.set_status("Streaming started"),
+                                Ok(()) => ui_state.set_status(tr(lang, "Streaming started")),
                                 Err(err) => ui_state.set_status(err),
                             }
                         }
@@ -254,7 +256,7 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
                             if render_control_button(
                                 ui,
                                 Vec2::new(main_w, CONTROL_BUTTON_HEIGHT),
-                                record_button_label(true),
+                                tr(lang, record_button_label(true)),
                                 true,
                             )
                             .clicked()
@@ -268,7 +270,7 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
                             if render_control_button(
                                 ui,
                                 Vec2::new(pause_w, CONTROL_BUTTON_HEIGHT),
-                                pause_button_label(snap.recording_paused),
+                                tr(lang, pause_button_label(snap.recording_paused)),
                                 snap.recording_paused,
                             )
                             .clicked()
@@ -280,20 +282,24 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
                         let _ = render_control_button(
                             ui,
                             Vec2::new(full_width, CONTROL_BUTTON_HEIGHT),
-                            "Stopping Recording...",
+                            tr(lang, "Stopping Recording..."),
                             true,
                         );
                     } else if render_control_button(
                         ui,
                         Vec2::new(full_width, CONTROL_BUTTON_HEIGHT),
-                        record_button_label(false),
+                        tr(lang, record_button_label(false)),
                         false,
                     )
                     .clicked()
                     {
                         match runtime.start_recording() {
                             Ok(path) => {
-                                ui_state.set_status(format!("Recording to {}", path.display()));
+                                ui_state.set_status(if lang.is_zh() {
+                                    format!("正在录制至 {}", path.display())
+                                } else {
+                                    format!("Recording to {}", path.display())
+                                });
                             }
                             Err(err) => ui_state.set_status(err),
                         }
@@ -310,30 +316,31 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
                             if render_control_button(
                                 ui,
                                 Vec2::new(main_w, CONTROL_BUTTON_HEIGHT),
-                                replay_button_label(true),
+                                tr(lang, replay_button_label(true)),
                                 true,
                             )
                             .clicked()
                             {
                                 runtime.toggle_replay_buffer();
-                                ui_state.set_status("Replay Buffer stopped");
+                                ui_state.set_status(tr(lang, "Replay Buffer stopped"));
                             }
 
                             if render_control_button(
                                 ui,
                                 Vec2::new(save_w, CONTROL_BUTTON_HEIGHT),
-                                "Save",
+                                tr(lang, "Save"),
                                 false,
                             )
-                            .on_hover_text("Save Replay Buffer to Disk")
+                            .on_hover_text(tr(lang, "Save Replay Buffer to Disk"))
                             .clicked()
                             {
                                 match runtime.save_replay_buffer() {
                                     Ok(path) => {
-                                        ui_state.set_status(format!(
-                                            "Saved replay: {}",
-                                            path.display()
-                                        ));
+                                        ui_state.set_status(if lang.is_zh() {
+                                            format!("已保存回放：{}", path.display())
+                                        } else {
+                                            format!("Saved replay: {}", path.display())
+                                        });
                                     }
                                     Err(err) => ui_state.set_status(err),
                                 }
@@ -342,13 +349,13 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
                     } else if render_control_button(
                         ui,
                         Vec2::new(full_width, CONTROL_BUTTON_HEIGHT),
-                        replay_button_label(false),
+                        tr(lang, replay_button_label(false)),
                         false,
                     )
                     .clicked()
                     {
                         runtime.toggle_replay_buffer();
-                        ui_state.set_status("Replay Buffer started");
+                        ui_state.set_status(tr(lang, "Replay Buffer started"));
                     }
 
                     // 4. Start / Stop Virtual Camera + compact square Gear button on right (exact OBS row)
@@ -360,7 +367,7 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
                         if render_control_button(
                             ui,
                             Vec2::new(main_w, CONTROL_BUTTON_HEIGHT),
-                            virtual_cam_button_label(snap.virtual_cam_active),
+                            tr(lang, virtual_cam_button_label(snap.virtual_cam_active)),
                             snap.virtual_cam_active,
                         )
                         .clicked()
@@ -372,7 +379,7 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
                             ui,
                             Vec2::new(gear_w, CONTROL_BUTTON_HEIGHT),
                             Icon::Gear,
-                            "Virtual Camera Settings",
+                            tr(lang, "Virtual Camera Settings"),
                         )
                         .clicked()
                         {
@@ -385,7 +392,7 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
                     if render_control_button(
                         ui,
                         Vec2::new(full_width, CONTROL_BUTTON_HEIGHT),
-                        "Studio Mode",
+                        tr(lang, "Studio Mode"),
                         snap.studio_mode,
                     )
                     .clicked()
@@ -397,7 +404,7 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
                     if render_control_button(
                         ui,
                         Vec2::new(full_width, CONTROL_BUTTON_HEIGHT),
-                        "Settings",
+                        tr(lang, "Settings"),
                         ui_state.show_settings,
                     )
                     .clicked()
@@ -409,7 +416,7 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
                     if render_control_button(
                         ui,
                         Vec2::new(full_width, CONTROL_BUTTON_HEIGHT),
-                        "Exit",
+                        tr(lang, "Exit"),
                         false,
                     )
                     .clicked()

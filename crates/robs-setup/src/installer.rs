@@ -13,7 +13,7 @@ use std::process::Command;
 
 use robs_core::{
     AdvancedOutputConfig, AudioInfo, GlobalConfig, OutputMode, ProfileConfig, ScaleType,
-    SimpleOutputConfig, VideoInfo, save_toml_atomic,
+    SimpleOutputConfig, UiLanguage, VideoInfo, detect_system_language, save_toml_atomic,
 };
 use robs_migrate::{
     MigrationOptions, MigrationReport, ObsMigrator, default_robs_config_dir,
@@ -365,6 +365,8 @@ pub struct InstallOptions {
     pub obs_config_dir: Option<PathBuf>,
     /// Generate a hardware-tuned `profiles/ROBS_AutoConfig.toml` profile.
     pub apply_hardware_autoconfig: bool,
+    /// Preferred UI display language written to a freshly initialized `global.toml`.
+    pub language: UiLanguage,
     /// Preview every installation step without modifying the filesystem or Windows registry.
     pub dry_run: bool,
 }
@@ -387,6 +389,7 @@ impl Default for InstallOptions {
             overwrite_obs_migration: false,
             obs_config_dir,
             apply_hardware_autoconfig: true,
+            language: detect_system_language(),
             dry_run: false,
         }
     }
@@ -750,6 +753,7 @@ where
             if !global_path.exists() {
                 let global = GlobalConfig {
                     active_profile: AUTOCONFIG_PROFILE_NAME.to_owned(),
+                    language: opts.language.code().to_owned(),
                     ..GlobalConfig::default()
                 };
                 save_toml_atomic(&global_path, &global).map_err(|e| {
@@ -759,8 +763,9 @@ where
                     )
                 })?;
                 report.steps_log.push(format!(
-                    "Initialized '{}' with active_profile = \"{AUTOCONFIG_PROFILE_NAME}\"",
-                    global_path.display()
+                    "Initialized '{}' with active_profile = \"{AUTOCONFIG_PROFILE_NAME}\", language = \"{}\"",
+                    global_path.display(),
+                    opts.language.code()
                 ));
             } else {
                 report.steps_log.push(format!(
@@ -775,6 +780,33 @@ where
         report
             .steps_log
             .push("Hardware auto-configuration skipped per user options.".to_owned());
+
+        let global_path = opts.robs_config_dir.join("global.toml");
+        if opts.language != UiLanguage::EnUs && !global_path.exists() {
+            if opts.dry_run {
+                report.steps_log.push(format!(
+                    "[dry-run] Would initialize '{}' with language = \"{}\"",
+                    global_path.display(),
+                    opts.language.code()
+                ));
+            } else {
+                let global = GlobalConfig {
+                    language: opts.language.code().to_owned(),
+                    ..GlobalConfig::default()
+                };
+                save_toml_atomic(&global_path, &global).map_err(|e| {
+                    format!(
+                        "failed to write global config '{}': {e}",
+                        global_path.display()
+                    )
+                })?;
+                report.steps_log.push(format!(
+                    "Initialized '{}' with language = \"{}\"",
+                    global_path.display(),
+                    opts.language.code()
+                ));
+            }
+        }
     }
 
     emit(1.0, "Installation complete.");
@@ -2173,6 +2205,7 @@ mod tests {
             overwrite_obs_migration: false,
             obs_config_dir: Some(obs_config_dir.clone()),
             apply_hardware_autoconfig: true,
+            language: UiLanguage::EnUs,
             dry_run: false,
         };
 
@@ -2277,6 +2310,7 @@ mod tests {
             overwrite_obs_migration: false,
             obs_config_dir: None,
             apply_hardware_autoconfig: true,
+            language: UiLanguage::EnUs,
             dry_run: false,
         };
 
@@ -2288,6 +2322,39 @@ mod tests {
         let global: GlobalConfig =
             load_toml(robs_config_dir.join("global.toml")).expect("load initialized global.toml");
         assert_eq!(global.active_profile, AUTOCONFIG_PROFILE_NAME);
+        assert_eq!(global.language, "en-US");
+
+        let _ = fs::remove_dir_all(&sandbox);
+    }
+
+    #[test]
+    fn install_persists_zh_cn_language_in_fresh_global_toml() {
+        let sandbox = unique_temp_dir("zh_cn_lang");
+        let install_dir = sandbox.join("install");
+        let robs_config_dir = sandbox.join("robs_config");
+
+        let opts = InstallOptions {
+            install_dir,
+            robs_config_dir: robs_config_dir.clone(),
+            source_binary: None,
+            auto_download: false,
+            release_repo: DEFAULT_RELEASE_REPO.to_owned(),
+            create_start_menu_shortcut: false,
+            create_desktop_shortcut: false,
+            register_uninstaller: false,
+            migrate_legacy_obs: false,
+            overwrite_obs_migration: false,
+            obs_config_dir: None,
+            apply_hardware_autoconfig: true,
+            language: UiLanguage::ZhCn,
+            dry_run: false,
+        };
+
+        execute_install(&opts).expect("install with zh-CN succeeds");
+
+        let global: GlobalConfig =
+            load_toml(robs_config_dir.join("global.toml")).expect("load initialized global.toml");
+        assert_eq!(global.language, "zh-CN");
 
         let _ = fs::remove_dir_all(&sandbox);
     }
@@ -2316,6 +2383,7 @@ mod tests {
             overwrite_obs_migration: false,
             obs_config_dir: Some(obs_config_dir),
             apply_hardware_autoconfig: true,
+            language: UiLanguage::EnUs,
             dry_run: true,
         };
 

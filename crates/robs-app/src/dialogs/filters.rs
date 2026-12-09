@@ -11,6 +11,7 @@ use egui::{Color32, RichText, Vec2};
 use robs_core::{FilterId, FilterRecord, Settings};
 
 use crate::dialogs::properties::{ColorByteOrder, pack_color, unpack_color};
+use crate::i18n::{active_language, tr};
 use crate::icons::{Icon, icon_button, inline_icon_button};
 use crate::runtime::StudioRuntime;
 use crate::state::UiState;
@@ -241,6 +242,7 @@ pub fn render_filters_dialog(
         .or_else(|| filters.first())
         .map(|f| f.id);
 
+    let lang = active_language(ctx);
     let mut open = true;
     let mut close_clicked = false;
     let mut sync_needed = false;
@@ -252,7 +254,13 @@ pub fn render_filters_dialog(
     let mut pending_reset: Option<(FilterId, String)> = None;
     let mut pending_settings_update: Option<(FilterId, String, Settings)> = None;
 
-    egui::Window::new(format!("Filters for '{source_name}'"))
+    let win_title = if lang.is_zh() {
+        format!("“{source_name}”的滤镜")
+    } else {
+        format!("Filters for '{source_name}'")
+    };
+
+    egui::Window::new(win_title)
         .id(egui::Id::unique(("robs_filters_window", source_id)))
         .open(&mut open)
         .resizable(true)
@@ -271,7 +279,7 @@ pub fn render_filters_dialog(
                     ui.separator();
                     ui.horizontal_centered(|ui| {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Close").clicked() {
+                            if ui.button(tr(lang, "Close")).clicked() {
                                 close_clicked = true;
                             }
                         });
@@ -291,7 +299,7 @@ pub fn render_filters_dialog(
                             if has_audio {
                                 render_filter_section(
                                     ui,
-                                    "Audio Filters",
+                                    tr(lang, "Audio Filters"),
                                     true,
                                     AUDIO_FILTER_SPECS,
                                     &filters,
@@ -307,7 +315,7 @@ pub fn render_filters_dialog(
                             if has_video {
                                 render_filter_section(
                                     ui,
-                                    "Effect Filters",
+                                    tr(lang, "Effect Filters"),
                                     false,
                                     VIDEO_FILTER_SPECS,
                                     &filters,
@@ -321,8 +329,11 @@ pub fn render_filters_dialog(
 
                             if !has_audio && !has_video {
                                 ui.label(
-                                    RichText::new("This source does not advertise audio or video filter capabilities.")
-                                        .color(TEXT_MUTED),
+                                    RichText::new(tr(
+                                        lang,
+                                        "This source does not advertise audio or video filter capabilities.",
+                                    ))
+                                    .color(TEXT_MUTED),
                                 );
                             }
                         });
@@ -340,7 +351,7 @@ pub fn render_filters_dialog(
                         let mut dirty = false;
 
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("Name:").strong());
+                            ui.label(RichText::new(tr(lang, "Name:")).strong());
                             if ui
                                 .add(egui::TextEdit::singleline(&mut edited_name).desired_width(180.0))
                                 .changed()
@@ -353,7 +364,7 @@ pub fn render_filters_dialog(
                                     .color(TEXT_MUTED),
                             );
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.button("Defaults").clicked() {
+                                if ui.button(tr(lang, "Defaults")).clicked() {
                                     pending_reset = Some((fid, filter.type_id.clone()));
                                 }
                             });
@@ -380,8 +391,11 @@ pub fn render_filters_dialog(
                     } else {
                         ui.centered_and_justified(|ui| {
                             ui.label(
-                                RichText::new("Add or select a filter on the left to adjust its parameters.")
-                                    .color(TEXT_MUTED),
+                                RichText::new(tr(
+                                    lang,
+                                    "Add or select a filter on the left to adjust its parameters.",
+                                ))
+                                .color(TEXT_MUTED),
                             );
                         });
                     }
@@ -390,11 +404,12 @@ pub fn render_filters_dialog(
 
     // Apply queued mutations cleanly to StudioEngine and sync runtime.
     if let Some(spec) = pending_add {
+        let base_label = tr(lang, spec.label);
         let mut engine = runtime.engine.write();
         let unique_name = engine
             .get_source(source_id)
-            .map(|s| unique_filter_name(spec.label, &s.filters))
-            .unwrap_or_else(|| spec.label.to_owned());
+            .map(|s| unique_filter_name(base_label, &s.filters))
+            .unwrap_or_else(|| base_label.to_owned());
         let mut record = FilterRecord::new(spec.type_id, unique_name, spec.is_audio);
         record.settings = default_filter_settings(spec.type_id);
         let new_id = record.id;
@@ -487,6 +502,7 @@ fn render_filter_section(
     pending_toggle: &mut Option<(FilterId, bool)>,
     pending_reorder: &mut Option<(FilterId, usize)>,
 ) {
+    let lang = active_language(ui.ctx());
     let section_indices: Vec<usize> = all_filters
         .iter()
         .enumerate()
@@ -500,16 +516,20 @@ fn render_filter_section(
         ui.separator();
 
         if section_indices.is_empty() {
-            ui.label(RichText::new("No filters added").small().color(TEXT_MUTED));
+            ui.label(
+                RichText::new(tr(lang, "No filters added"))
+                    .small()
+                    .color(TEXT_MUTED),
+            );
         } else {
             for &global_idx in &section_indices {
                 let flt = &all_filters[global_idx];
                 let is_sel = *selected_filter == Some(flt.id);
                 ui.horizontal(|ui| {
                     let (eye_icon, eye_col, eye_tip) = if flt.enabled {
-                        (Icon::EyeOpen, GREEN, "Hide filter")
+                        (Icon::EyeOpen, GREEN, tr(lang, "Hide filter"))
                     } else {
-                        (Icon::EyeClosed, TEXT_MUTED, "Show filter")
+                        (Icon::EyeClosed, TEXT_MUTED, tr(lang, "Show filter"))
                     };
                     if inline_icon_button(ui, Vec2::new(20.0, 20.0), eye_icon, eye_col, eye_tip)
                         .clicked()
@@ -531,7 +551,7 @@ fn render_filter_section(
 
         ui.horizontal(|ui| {
             let btn_size = Vec2::new(24.0, 22.0);
-            let add_resp = icon_button(ui, btn_size, Icon::Plus, TEXT, "Add filter");
+            let add_resp = icon_button(ui, btn_size, Icon::Plus, TEXT, tr(lang, "Add filter"));
             let add_popup_id = ui.scope_id().with(("robs_filter_add_popup", is_audio));
             egui::Popup::from_toggle_button_response(&add_resp)
                 .id(add_popup_id)
@@ -539,7 +559,7 @@ fn render_filter_section(
                 .show(|ui| {
                     ui.set_min_width(170.0);
                     for &spec in specs {
-                        if ui.button(spec.label).clicked() {
+                        if ui.button(tr(lang, spec.label)).clicked() {
                             *pending_add = Some(spec);
                             ui.close();
                         }
@@ -550,7 +570,13 @@ fn render_filter_section(
             let remove_col = if has_sel { TEXT } else { TEXT_MUTED };
             if ui
                 .add_enabled_ui(has_sel, |ui| {
-                    icon_button(ui, btn_size, Icon::Minus, remove_col, "Remove selected filter")
+                    icon_button(
+                        ui,
+                        btn_size,
+                        Icon::Minus,
+                        remove_col,
+                        tr(lang, "Remove selected filter"),
+                    )
                 })
                 .inner
                 .clicked()
@@ -563,7 +589,13 @@ fn render_filter_section(
             let up_col = if can_up { TEXT } else { TEXT_MUTED };
             if ui
                 .add_enabled_ui(can_up, |ui| {
-                    icon_button(ui, btn_size, Icon::ArrowUp, up_col, "Move filter up")
+                    icon_button(
+                        ui,
+                        btn_size,
+                        Icon::ArrowUp,
+                        up_col,
+                        tr(lang, "Move filter up"),
+                    )
                 })
                 .inner
                 .clicked()
@@ -578,7 +610,13 @@ fn render_filter_section(
             let down_col = if can_down { TEXT } else { TEXT_MUTED };
             if ui
                 .add_enabled_ui(can_down, |ui| {
-                    icon_button(ui, btn_size, Icon::ArrowDown, down_col, "Move filter down")
+                    icon_button(
+                        ui,
+                        btn_size,
+                        Icon::ArrowDown,
+                        down_col,
+                        tr(lang, "Move filter down"),
+                    )
                 })
                 .inner
                 .clicked()
@@ -599,6 +637,7 @@ fn render_filter_params(
     s: &mut Settings,
     fid: FilterId,
 ) -> bool {
+    let lang = active_language(ui.ctx());
     let mut changed = false;
 
     match type_id {
@@ -607,8 +646,11 @@ fn render_filter_params(
         }
         "invert_polarity_filter" => {
             ui.label(
-                RichText::new("Inverts audio waveform polarity by 180 degrees (multiplies samples by -1.0). No parameters required.")
-                    .color(TEXT_MUTED),
+                RichText::new(tr(
+                    lang,
+                    "Inverts audio waveform polarity by 180 degrees (multiplies samples by -1.0). No parameters required.",
+                ))
+                .color(TEXT_MUTED),
             );
         }
         "compressor_filter" => {
@@ -666,12 +708,16 @@ fn render_filter_params(
                 "RMS".to_owned()
             };
             ui.horizontal(|ui| {
-                ui.label("Detection:");
+                ui.label(tr(lang, "Detection:"));
                 egui::ComboBox::from_id_salt(("expander_det", fid))
-                    .selected_text(&det)
+                    .selected_text(tr(lang, &det))
                     .show_ui(ui, |ui| {
-                        if ui.selectable_value(&mut det, "RMS".to_owned(), "RMS").changed()
-                            || ui.selectable_value(&mut det, "Peak".to_owned(), "Peak").changed()
+                        if ui
+                            .selectable_value(&mut det, "RMS".to_owned(), tr(lang, "RMS"))
+                            .changed()
+                            || ui
+                                .selectable_value(&mut det, "Peak".to_owned(), tr(lang, "Peak"))
+                                .changed()
                         {
                             s.set_str("detector", det.clone());
                             changed = true;
@@ -780,7 +826,7 @@ fn render_filter_params(
             } else {
                 true
             };
-            if ui.checkbox(&mut loop_wrap, "Loop").changed() {
+            if ui.checkbox(&mut loop_wrap, tr(lang, "Loop")).changed() {
                 s.set_bool("loop", loop_wrap);
                 changed = true;
             }
@@ -803,12 +849,12 @@ fn render_filter_params(
                 .find(|(id, _)| *id == cur)
                 .map_or("Alpha Mask (Color Channel)", |(_, l)| *l);
             ui.horizontal(|ui| {
-                ui.label("Type:");
+                ui.label(tr(lang, "Type:"));
                 egui::ComboBox::from_id_salt(("mask_mode", fid))
-                    .selected_text(cur_lbl)
+                    .selected_text(tr(lang, cur_lbl))
                     .show_ui(ui, |ui| {
                         for &(id, label) in &modes {
-                            if ui.selectable_label(cur == id, label).clicked() {
+                            if ui.selectable_label(cur == id, tr(lang, label)).clicked() {
                                 s.set_str("type", id);
                                 changed = true;
                             }
@@ -822,7 +868,7 @@ fn render_filter_params(
         "hdr_tonemap_filter" => {
             let mut method = s.get_i64("tonemap_method");
             ui.horizontal(|ui| {
-                ui.label("Tone Mapping Method:");
+                ui.label(tr(lang, "Tone Mapping Method:"));
                 egui::ComboBox::from_id_salt(("hdr_tm_method", fid))
                     .selected_text(if method == 1 {
                         "MaxRGB (ITU-R BT.2390)"
@@ -863,9 +909,11 @@ fn render_filter_params(
         }
         _ => {
             ui.label(
-                RichText::new(format!(
-                    "Custom/third-party filter `{type_id}` - settings preserved verbatim."
-                ))
+                RichText::new(if lang.is_zh() {
+                    format!("自定义/第三方滤镜 `{type_id}` — 设置已原样保留。")
+                } else {
+                    format!("Custom/third-party filter `{type_id}` - settings preserved verbatim.")
+                })
                 .color(TEXT_MUTED),
             );
         }
@@ -875,6 +923,7 @@ fn render_filter_params(
 }
 
 fn render_key_color_controls(ui: &mut egui::Ui, s: &mut Settings, fid: FilterId) -> bool {
+    let lang = active_language(ui.ctx());
     let mut changed = false;
     let cur = if s.contains_key("key_color_type") {
         s.get_string("key_color_type")
@@ -893,12 +942,12 @@ fn render_key_color_controls(ui: &mut egui::Ui, s: &mut Settings, fid: FilterId)
         .map_or("Green", |(_, l)| *l);
 
     ui.horizontal(|ui| {
-        ui.label("Key Color Type:");
+        ui.label(tr(lang, "Key Color Type:"));
         egui::ComboBox::from_id_salt(("key_color_type", fid))
-            .selected_text(cur_lbl)
+            .selected_text(tr(lang, cur_lbl))
             .show_ui(ui, |ui| {
                 for &(id, label) in &presets {
-                    if ui.selectable_label(cur == id, label).clicked() {
+                    if ui.selectable_label(cur == id, tr(lang, label)).clicked() {
                         s.set_str("key_color_type", id);
                         changed = true;
                     }
@@ -922,6 +971,7 @@ fn float_slider(
     range: std::ops::RangeInclusive<f64>,
     suffix: &str,
 ) -> bool {
+    let lang = active_language(ui.ctx());
     let mut val = if s.contains_key(key) {
         s.get_f64(key)
     } else {
@@ -930,7 +980,11 @@ fn float_slider(
     val = val.clamp(*range.start(), *range.end());
     let old = val;
     ui.horizontal(|ui| {
-        ui.label(format!("{label}:"));
+        ui.label(if lang.is_zh() {
+            format!("{}：", tr(lang, label))
+        } else {
+            format!("{label}:")
+        });
         let mut slider = egui::Slider::new(&mut val, range);
         if !suffix.is_empty() {
             slider = slider.suffix(suffix);
@@ -954,6 +1008,7 @@ fn int_slider(
     range: std::ops::RangeInclusive<i64>,
     suffix: &str,
 ) -> bool {
+    let lang = active_language(ui.ctx());
     let mut val = if s.contains_key(key) {
         s.get_i64(key)
     } else {
@@ -962,7 +1017,11 @@ fn int_slider(
     val = val.clamp(*range.start(), *range.end());
     let old = val;
     ui.horizontal(|ui| {
-        ui.label(format!("{label}:"));
+        ui.label(if lang.is_zh() {
+            format!("{}：", tr(lang, label))
+        } else {
+            format!("{label}:")
+        });
         let mut slider = egui::Slider::new(&mut val, range);
         if !suffix.is_empty() {
             slider = slider.suffix(suffix);
@@ -986,6 +1045,7 @@ fn int_drag(
     range: std::ops::RangeInclusive<i64>,
     suffix: &str,
 ) -> bool {
+    let lang = active_language(ui.ctx());
     let mut val = if s.contains_key(key) {
         s.get_i64(key)
     } else {
@@ -994,7 +1054,11 @@ fn int_drag(
     val = val.clamp(*range.start(), *range.end());
     let old = val;
     ui.horizontal(|ui| {
-        ui.label(format!("{label}:"));
+        ui.label(if lang.is_zh() {
+            format!("{}：", tr(lang, label))
+        } else {
+            format!("{label}:")
+        });
         let mut dv = egui::DragValue::new(&mut val).speed(1).range(range);
         if !suffix.is_empty() {
             dv = dv.suffix(suffix);
@@ -1016,6 +1080,7 @@ fn color_row(
     label: &str,
     default_abgr: u32,
 ) -> bool {
+    let lang = active_language(ui.ctx());
     let raw = if s.contains_key(key) {
         s.get_color(key)
     } else {
@@ -1025,7 +1090,11 @@ fn color_row(
     let mut srgba = Color32::from_rgba_unmultiplied(r, g, b, a);
     let mut changed = false;
     ui.horizontal(|ui| {
-        ui.label(format!("{label}:"));
+        ui.label(if lang.is_zh() {
+            format!("{}：", tr(lang, label))
+        } else {
+            format!("{label}:")
+        });
         if egui::color_picker::color_edit_button_srgba(
             ui,
             &mut srgba,
@@ -1050,10 +1119,15 @@ fn path_row(
     label: &str,
     extensions: &[&str],
 ) -> bool {
+    let lang = active_language(ui.ctx());
     let mut val = s.get_string(key);
     let mut changed = false;
     ui.horizontal(|ui| {
-        ui.label(format!("{label}:"));
+        ui.label(if lang.is_zh() {
+            format!("{}：", tr(lang, label))
+        } else {
+            format!("{label}:")
+        });
         if ui
             .add(egui::TextEdit::singleline(&mut val).desired_width(220.0))
             .changed()
@@ -1061,10 +1135,10 @@ fn path_row(
             s.set_str(key, val.clone());
             changed = true;
         }
-        if ui.button("Browse...").clicked() {
+        if ui.button(tr(lang, "Browse...")).clicked() {
             let mut dlg = rfd::FileDialog::new();
             if !extensions.is_empty() {
-                dlg = dlg.add_filter("Supported Files", extensions);
+                dlg = dlg.add_filter(tr(lang, "Supported Files"), extensions);
             }
             if let Some(path) = dlg.pick_file() {
                 s.set_str(key, path.display().to_string());

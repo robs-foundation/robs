@@ -506,7 +506,13 @@ impl StudioRuntime {
             }
         };
 
+        let fresh_global =
+            !dir.join("global.toml").is_file() && !dir.join("global.toml.bak").is_file();
         let mut runtime = Self::new_with_config_dir(dir);
+        if fresh_global {
+            let detected = robs_core::detect_system_language();
+            runtime.engine.write().global.language = detected.code().to_owned();
+        }
         runtime.auto_migrated_report = auto_report;
 
         // Only auto-start the embedded WebSocket server when explicitly enabled AND protected

@@ -10,6 +10,7 @@ use egui::{
 };
 use robs_core::{SceneId, SourceCaps, SourceId, SourceKind, SourceRecord, StudioEngine, TransitionId};
 
+use crate::i18n::{active_language, tr};
 use crate::icons::{Icon, flat_icon_button};
 use crate::menubar::{copy_source_filters, paste_source_filters};
 use crate::runtime::StudioRuntime;
@@ -172,6 +173,7 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
     let palette = theme::active_palette(ui.ctx());
 
     let rename_focus_id = ui.scope_id().with("scene_inline_rename_needs_focus");
+    let lang = active_language(ui.ctx());
     let mut action: Option<SceneAction> = None;
 
     // Pinned 28px flat bottom toolbar: Plus, Trash, Filters, ArrowUp, ArrowDown (exact 5 OBS icons).
@@ -190,8 +192,14 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
                     ui.spacing_mut().item_spacing.x = 2.0;
                     let btn_size = Vec2::new(24.0, 22.0);
 
-                    if flat_icon_button(ui, btn_size, Icon::Plus, palette.text, "Add Scene")
-                        .clicked()
+                    if flat_icon_button(
+                        ui,
+                        btn_size,
+                        Icon::Plus,
+                        palette.text,
+                        tr(lang, "Add Scene"),
+                    )
+                    .clicked()
                     {
                         action = Some(SceneAction::Create);
                     }
@@ -209,7 +217,7 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
                                 btn_size,
                                 Icon::Trash,
                                 remove_tint,
-                                "Remove Selected Scene",
+                                tr(lang, "Remove Selected Scene"),
                             )
                         })
                         .inner
@@ -233,7 +241,7 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
                                 btn_size,
                                 Icon::Filters,
                                 filters_tint,
-                                "Scene Filters",
+                                tr(lang, "Scene Filters"),
                             )
                         })
                         .inner
@@ -255,7 +263,13 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
                     };
                     if ui
                         .add_enabled_ui(can_up, |ui| {
-                            flat_icon_button(ui, btn_size, Icon::ArrowUp, up_tint, "Move Scene Up")
+                            flat_icon_button(
+                                ui,
+                                btn_size,
+                                Icon::ArrowUp,
+                                up_tint,
+                                tr(lang, "Move Scene Up"),
+                            )
                         })
                         .inner
                         .clicked()
@@ -278,7 +292,7 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
                                 btn_size,
                                 Icon::ArrowDown,
                                 down_tint,
-                                "Move Scene Down",
+                                tr(lang, "Move Scene Down"),
                             )
                         })
                         .inner
@@ -576,12 +590,13 @@ fn attach_blank_context_menu(
     action: &mut Option<SceneAction>,
 ) {
     response.context_menu(|ui| {
-        if ui.button("Add...").clicked() {
+        let lang = active_language(ui.ctx());
+        if ui.button(tr(lang, "Add...")).clicked() {
             *action = Some(SceneAction::Create);
             ui.close();
         }
         ui.separator();
-        let mode_label = if grid_mode { "List Mode" } else { "Grid Mode" };
+        let mode_label = tr(lang, if grid_mode { "List Mode" } else { "Grid Mode" });
         if ui.button(mode_label).clicked() {
             *action = Some(SceneAction::ToggleGridMode);
             ui.close();
@@ -606,18 +621,19 @@ fn attach_scene_context_menu(
     let default_dur = snap.default_transition_duration_ms;
 
     response.context_menu(|ui| {
+        let lang = active_language(ui.ctx());
         let scene_name = name.to_owned();
         let transitions = &snap.transitions;
-        if ui.button("Filters").clicked() {
+        if ui.button(tr(lang, "Filters")).clicked() {
             *action = Some(SceneAction::OpenFilters(scene_id));
             ui.close();
         }
-        if ui.button("Copy Filters").clicked() {
+        if ui.button(tr(lang, "Copy Filters")).clicked() {
             *action = Some(SceneAction::CopyFilters(scene_id));
             ui.close();
         }
         if ui
-            .add_enabled(has_copied_filters, Button::new("Paste Filters"))
+            .add_enabled(has_copied_filters, Button::new(tr(lang, "Paste Filters")))
             .clicked()
         {
             *action = Some(SceneAction::PasteFilters(scene_id));
@@ -626,16 +642,16 @@ fn attach_scene_context_menu(
 
         ui.separator();
 
-        if ui.button("Duplicate").clicked() {
+        if ui.button(tr(lang, "Duplicate")).clicked() {
             *action = Some(SceneAction::Duplicate(scene_id));
             ui.close();
         }
-        if ui.button("Rename").clicked() {
+        if ui.button(tr(lang, "Rename")).clicked() {
             *action = Some(SceneAction::StartRename(scene_id, scene_name.clone()));
             ui.close();
         }
         if ui
-            .add_enabled(scene_count > 1, Button::new("Remove"))
+            .add_enabled(scene_count > 1, Button::new(tr(lang, "Remove")))
             .clicked()
         {
             *action = Some(SceneAction::Remove(scene_id));
@@ -644,25 +660,34 @@ fn attach_scene_context_menu(
 
         ui.separator();
 
-        ui.menu_button("Order", |ui| {
-            if ui.add_enabled(idx > 0, Button::new("Move Up")).clicked() {
+        ui.menu_button(tr(lang, "Order"), |ui| {
+            if ui
+                .add_enabled(idx > 0, Button::new(tr(lang, "Move Up")))
+                .clicked()
+            {
                 *action = Some(SceneAction::MoveUp(scene_id));
                 ui.close();
             }
             if ui
-                .add_enabled(idx + 1 < scene_count, Button::new("Move Down"))
+                .add_enabled(idx + 1 < scene_count, Button::new(tr(lang, "Move Down")))
                 .clicked()
             {
                 *action = Some(SceneAction::MoveDown(scene_id));
                 ui.close();
             }
             ui.separator();
-            if ui.add_enabled(idx > 0, Button::new("Move to Top")).clicked() {
+            if ui
+                .add_enabled(idx > 0, Button::new(tr(lang, "Move to Top")))
+                .clicked()
+            {
                 *action = Some(SceneAction::MoveTop(scene_id));
                 ui.close();
             }
             if ui
-                .add_enabled(idx + 1 < scene_count, Button::new("Move to Bottom"))
+                .add_enabled(
+                    idx + 1 < scene_count,
+                    Button::new(tr(lang, "Move to Bottom")),
+                )
                 .clicked()
             {
                 *action = Some(SceneAction::MoveBottom(scene_id));
@@ -670,9 +695,9 @@ fn attach_scene_context_menu(
             }
         });
 
-        ui.menu_button("Transition Override", |ui| {
+        ui.menu_button(tr(lang, "Transition Override"), |ui| {
             if ui
-                .selectable_label(transition_override.is_none(), "None")
+                .selectable_label(transition_override.is_none(), tr(lang, "None"))
                 .clicked()
             {
                 *action = Some(SceneAction::SetTransitionOverride(scene_id, None));
@@ -682,7 +707,7 @@ fn attach_scene_context_menu(
                 ui.separator();
                 for &(tr_id, ref tr_name, fixed_dur) in transitions {
                     let selected = transition_override.is_some_and(|(id, _)| id == tr_id);
-                    if ui.selectable_label(selected, tr_name).clicked() {
+                    if ui.selectable_label(selected, tr(lang, tr_name)).clicked() {
                         let dur = fixed_dur.unwrap_or(default_dur);
                         *action =
                             Some(SceneAction::SetTransitionOverride(scene_id, Some((tr_id, dur))));
@@ -694,7 +719,7 @@ fn attach_scene_context_menu(
 
         ui.separator();
 
-        let mode_label = if grid_mode { "List Mode" } else { "Grid Mode" };
+        let mode_label = tr(lang, if grid_mode { "List Mode" } else { "Grid Mode" });
         if ui.button(mode_label).clicked() {
             *action = Some(SceneAction::ToggleGridMode);
             ui.close();
@@ -821,6 +846,7 @@ fn apply_scene_action(
             let _ = engine.reorder_scene(id, last);
         }
         SceneAction::SetTransitionOverride(scene_id, override_tr) => {
+            let lang = active_language(ui.ctx());
             let status = {
                 let mut engine = runtime.engine.write();
                 engine.push_undo("Set Scene Transition Override");
@@ -835,8 +861,14 @@ fn apply_scene_action(
                 if let Some(scene) = engine.get_scene_mut(scene_id) {
                     scene.transition_override = override_tr;
                     Some(match tr_label {
-                        Some(name) => format!("Transition override set to {name}"),
-                        None => "Cleared scene transition override".to_owned(),
+                        Some(name) => {
+                            if lang.is_zh() {
+                                format!("场景转场覆盖已设为 {}", tr(lang, &name))
+                            } else {
+                                format!("Transition override set to {name}")
+                            }
+                        }
+                        None => tr(lang, "Cleared scene transition override").to_owned(),
                     })
                 } else {
                     None

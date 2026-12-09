@@ -17,8 +17,10 @@ use egui::{
     Align2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame, Margin,
     Pos2, Rect, RichText, Sense, Stroke, TextStyle, Vec2,
 };
+use robs_core::UiLanguage;
 use robs_migrate::{ObsInstallation, inspect_obs_dir};
 
+use crate::i18n;
 use crate::installer::{
     AUTOCONFIG_PROFILE_NAME, HardwareRecommendation, InstallOptions, InstallProgress,
     InstallReport, execute_install_with_progress, recommend_hardware_config,
@@ -104,19 +106,85 @@ fn load_native_ui_font_bytes() -> Option<Vec<u8>> {
     None
 }
 
+/// Attempts to read a native OS CJK fallback font file so Chinese/CJK glyphs render crisply.
+fn load_native_cjk_font_bytes() -> Option<Vec<u8>> {
+    #[cfg(target_os = "windows")]
+    let candidates: Vec<PathBuf> = {
+        let win_dir = std::env::var_os("WINDIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        let fonts_dir = win_dir.join("Fonts");
+        vec![
+            fonts_dir.join("msyh.ttc"),
+            PathBuf::from(r"C:\Windows\Fonts\msyh.ttc"),
+            fonts_dir.join("msyh.ttf"),
+            fonts_dir.join("Deng.ttf"),
+            fonts_dir.join("simhei.ttf"),
+            fonts_dir.join("simsun.ttc"),
+            fonts_dir.join("NotoSansSC-VF.ttf"),
+        ]
+    };
+
+    #[cfg(target_os = "macos")]
+    let candidates: Vec<PathBuf> = vec![
+        PathBuf::from("/System/Library/Fonts/PingFang.ttc"),
+        PathBuf::from("/System/Library/Fonts/STHeiti Light.ttc"),
+        PathBuf::from("/System/Library/Fonts/Hiragino Sans GB.ttc"),
+        PathBuf::from("/System/Library/Fonts/Supplemental/Songti.ttc"),
+    ];
+
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    let candidates: Vec<PathBuf> = vec![
+        PathBuf::from("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
+        PathBuf::from("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"),
+        PathBuf::from("/usr/share/fonts/opentype/noto/NotoSansSC-Regular.otf"),
+        PathBuf::from("/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf"),
+        PathBuf::from("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc"),
+        PathBuf::from("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"),
+        PathBuf::from("/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc"),
+        PathBuf::from("/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf"),
+    ];
+
+    for path in candidates {
+        if let Ok(bytes) = std::fs::read(&path) {
+            if !bytes.is_empty() {
+                return Some(bytes);
+            }
+        }
+    }
+    None
+}
+
 /// Applies the native ROBS Studio Installer theme, typography, and OS fonts to an [`egui::Context`].
 ///
 /// Loads the host platform's native sans-serif UI font (`Segoe UI` on Windows, `SFNS`/`Helvetica`
-/// on macOS, `DejaVuSans` on Linux) and configures crisp Yami dark visuals and control spacing.
+/// on macOS, `DejaVuSans` on Linux) plus a native CJK fallback font, and configures crisp Yami dark
+/// visuals and control spacing.
 pub fn apply_setup_theme(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
-    if let Some(bytes) = load_native_ui_font_bytes() {
+    let has_native_ui = if let Some(bytes) = load_native_ui_font_bytes() {
         fonts.font_data.insert(
             "native_ui".to_owned(),
             Arc::new(FontData::from_owned(bytes)),
         );
         if let Some(family) = fonts.families.get_mut(&FontFamily::Proportional) {
             family.insert(0, "native_ui".to_owned());
+        }
+        true
+    } else {
+        false
+    };
+    if let Some(cjk_bytes) = load_native_cjk_font_bytes() {
+        fonts.font_data.insert(
+            "native_cjk".to_owned(),
+            Arc::new(FontData::from_owned(cjk_bytes)),
+        );
+        if let Some(family) = fonts.families.get_mut(&FontFamily::Proportional) {
+            let idx = usize::from(has_native_ui).min(family.len());
+            family.insert(idx, "native_cjk".to_owned());
+        }
+        if let Some(family) = fonts.families.get_mut(&FontFamily::Monospace) {
+            family.push("native_cjk".to_owned());
         }
     }
     ctx.set_fonts(fonts);
@@ -297,6 +365,8 @@ pub struct SetupWizardApp {
     launch_on_finish: bool,
     /// Non-fatal error shown if launching ROBS Studio after installation fails.
     launch_error: Option<String>,
+    /// Last UI language applied to the native window titlebar.
+    last_title_language: UiLanguage,
 }
 
 impl SetupWizardApp {
@@ -321,6 +391,7 @@ impl SetupWizardApp {
 
         let recommendation = recommend_hardware_config();
         let launch_on_finish = !options.dry_run;
+        let last_title_language = options.language;
 
         Self {
             step: WizardStep::Welcome,
@@ -334,7 +405,19 @@ impl SetupWizardApp {
             install_result: None,
             launch_on_finish,
             launch_error: None,
+            last_title_language,
         }
+    }
+
+    /// Returns the currently active wizard display [`UiLanguage`].
+    #[must_use]
+    pub const fn language(&self) -> UiLanguage {
+        self.options.language
+    }
+
+    /// Updates the active wizard display [`UiLanguage`] (also persisted to fresh `global.toml`).
+    pub fn set_language(&mut self, language: UiLanguage) {
+        self.options.language = language;
     }
 
     /// Returns the currently active [`WizardStep`].
@@ -394,9 +477,9 @@ impl SetupWizardApp {
             }
             Err(TryRecvError::Empty) => true,
             Err(TryRecvError::Disconnected) => {
-                self.install_result = Some(Err(
-                    "Background installation worker terminated unexpectedly.".to_owned(),
-                ));
+                self.install_result = Some(Err(i18n::worker_disconnected_error(
+                    self.options.language,
+                )));
                 self.install_task = None;
                 false
             }
@@ -488,12 +571,9 @@ impl SetupWizardApp {
 
     /// Attempts to spawn the installed ROBS Studio executable and closes the wizard on success.
     fn launch_robs(&mut self, ctx: &egui::Context) {
+        let lang = self.options.language;
         let Some(bin_path) = self.resolved_launch_binary() else {
-            self.launch_error = Some(
-                "ROBS Studio executable was not found on disk. Place robs.exe next to \
-                 robs-setup.exe or enable GitHub auto-download."
-                    .to_owned(),
-            );
+            self.launch_error = Some(i18n::launch_error_missing_binary(lang));
             return;
         };
 
@@ -502,17 +582,15 @@ impl SetupWizardApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             Err(err) => {
-                self.launch_error = Some(format!(
-                    "Failed to launch '{}': {err}",
-                    bin_path.display()
-                ));
+                self.launch_error = Some(i18n::launch_error_failed(lang, &bin_path, &err));
             }
         }
     }
 
     /// Renders the classic 192px deep obsidian left branding sidebar with custom vector
-    /// ROBS gear+swirl emblem, title, version, and vertical step indicator.
-    fn render_sidebar(&self, ui: &mut egui::Ui) {
+    /// ROBS gear+swirl emblem, title, version, vertical step indicator, and language toggle.
+    fn render_sidebar(&mut self, ui: &mut egui::Ui) {
+        let lang = self.options.language;
         ui.vertical_centered(|ui| {
             ui.add_space(18.0);
             paint_robs_emblem(ui, 64.0);
@@ -524,7 +602,7 @@ impl SetupWizardApp {
                     .color(yami::TEXT_PRIMARY),
             );
             ui.label(
-                RichText::new(format!("Setup v{}", env!("CARGO_PKG_VERSION")))
+                RichText::new(i18n::setup_version_label(lang, env!("CARGO_PKG_VERSION")))
                     .size(11.5)
                     .color(yami::TEXT_MUTED),
             );
@@ -617,7 +695,7 @@ impl SetupWizardApp {
             painter.text(
                 Pos2::new(center.x + 20.0, center.y),
                 Align2::LEFT_CENTER,
-                step.short_label(),
+                i18n::tr(lang, step.short_label()),
                 FontId::proportional(if is_active { 13.0 } else { 12.5 }),
                 label_color,
             );
@@ -626,32 +704,91 @@ impl SetupWizardApp {
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
             ui.add_space(10.0);
             ui.label(
-                RichText::new("Pure Rust + wgpu")
+                RichText::new(i18n::tr(lang, "Pure Rust + wgpu"))
                     .size(11.0)
                     .color(Color32::from_rgb(104, 110, 128)),
             );
             ui.label(
-                RichText::new("Clean-Room Broadcast Suite")
+                RichText::new(i18n::tr(lang, "Clean-Room Broadcast Suite"))
                     .size(10.5)
                     .color(Color32::from_rgb(88, 94, 112)),
             );
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let en_active = !lang.is_zh();
+                let en_btn = egui::Button::new(
+                    RichText::new(i18n::lang_en_label())
+                        .size(11.5)
+                        .color(if en_active {
+                            yami::TEXT_PRIMARY
+                        } else {
+                            yami::TEXT_MUTED
+                        }),
+                )
+                .fill(if en_active {
+                    yami::ACCENT_DARK
+                } else {
+                    yami::BG_WINDOW
+                })
+                .stroke(Stroke::new(
+                    1.0,
+                    if en_active {
+                        yami::ACCENT
+                    } else {
+                        yami::BORDER
+                    },
+                ));
+                if ui.add_sized([74.0, 24.0], en_btn).clicked() {
+                    self.options.language = UiLanguage::EnUs;
+                }
+
+                let zh_active = lang.is_zh();
+                let zh_btn = egui::Button::new(
+                    RichText::new(i18n::lang_zh_label())
+                        .size(11.5)
+                        .color(if zh_active {
+                            yami::TEXT_PRIMARY
+                        } else {
+                            yami::TEXT_MUTED
+                        }),
+                )
+                .fill(if zh_active {
+                    yami::ACCENT_DARK
+                } else {
+                    yami::BG_WINDOW
+                })
+                .stroke(Stroke::new(
+                    1.0,
+                    if zh_active {
+                        yami::ACCENT
+                    } else {
+                        yami::BORDER
+                    },
+                ));
+                if ui.add_sized([74.0, 24.0], zh_btn).clicked() {
+                    self.options.language = UiLanguage::ZhCn;
+                }
+            });
         });
     }
 
     /// Renders Step 1: Welcome screen and detected legacy OBS Studio banner.
     fn render_step_welcome(&self, ui: &mut egui::Ui) {
+        let lang = self.options.language;
         ui.label(
-            RichText::new("Welcome to ROBS Studio Setup")
+            RichText::new(i18n::tr(lang, "Welcome to ROBS Studio Setup"))
                 .size(20.0)
                 .strong()
                 .color(yami::TEXT_PRIMARY),
         );
         ui.add_space(4.0);
         ui.label(
-            RichText::new(
+            RichText::new(i18n::tr(
+                lang,
                 "This wizard will install ROBS Studio on your computer, tune broadcast defaults \
                  for your hardware, and optionally migrate your existing OBS Studio workspace.",
-            )
+            ))
             .color(yami::TEXT_MUTED),
         );
         ui.add_space(12.0);
@@ -659,27 +796,36 @@ impl SetupWizardApp {
         card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(
-                RichText::new("Included in this Installation")
+                RichText::new(i18n::tr(lang, "Included in this Installation"))
                     .strong()
                     .color(yami::TEXT_PRIMARY),
             );
             ui.add_space(6.0);
             highlight_row(
                 ui,
-                "Clean-Room Rust Core",
-                "Memory-safe scene graph, low-latency audio mixer, and atomic TOML/JSON storage.",
+                i18n::tr(lang, "Clean-Room Rust Core"),
+                i18n::tr(
+                    lang,
+                    "Memory-safe scene graph, low-latency audio mixer, and atomic TOML/JSON storage.",
+                ),
             );
             ui.add_space(4.0);
             highlight_row(
                 ui,
-                "wgpu Compositor & Native UI",
-                "Hardware-accelerated GPU rendering paired with a crisp Yami dark studio workspace.",
+                i18n::tr(lang, "wgpu Compositor & Native UI"),
+                i18n::tr(
+                    lang,
+                    "Hardware-accelerated GPU rendering paired with a crisp Yami dark studio workspace.",
+                ),
             );
             ui.add_space(4.0);
             highlight_row(
                 ui,
-                "1-Click Legacy OBS Migration",
-                "Non-destructively imports profiles, stream keys, and scene collections from OBS.",
+                i18n::tr(lang, "1-Click Legacy OBS Migration"),
+                i18n::tr(
+                    lang,
+                    "Non-destructively imports profiles, stream keys, and scene collections from OBS.",
+                ),
             );
         });
 
@@ -689,25 +835,26 @@ impl SetupWizardApp {
             banner_frame(Color32::from_rgb(24, 48, 39), yami::SUCCESS).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(
-                    RichText::new("Legacy OBS Studio Installation Detected")
+                    RichText::new(i18n::tr(lang, "Legacy OBS Studio Installation Detected"))
                         .strong()
                         .color(yami::SUCCESS),
                 );
                 ui.add_space(2.0);
                 ui.label(
-                    RichText::new(format!(
-                        "Found {} profile(s) and {} scene collection(s) at {}",
+                    RichText::new(i18n::obs_detected_counts(
+                        lang,
                         obs.profiles.len(),
                         obs.collections.len(),
-                        obs.config_root.display()
+                        &obs.config_root,
                     ))
                     .size(12.5)
                     .color(yami::TEXT_PRIMARY),
                 );
                 ui.label(
-                    RichText::new(
+                    RichText::new(i18n::tr(
+                        lang,
                         "You can review and enable 1:1 non-destructive migration in Step 3.",
-                    )
+                    ))
                     .size(11.5)
                     .color(yami::TEXT_MUTED),
                 );
@@ -716,15 +863,16 @@ impl SetupWizardApp {
             banner_frame(yami::BG_CARD, yami::BORDER).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(
-                    RichText::new("Fresh ROBS Studio Installation")
+                    RichText::new(i18n::tr(lang, "Fresh ROBS Studio Installation"))
                         .strong()
                         .color(yami::TEXT_PRIMARY),
                 );
                 ui.label(
-                    RichText::new(
+                    RichText::new(i18n::tr(
+                        lang,
                         "No legacy OBS Studio configuration was auto-detected. ROBS will create a \
                          tuned workspace, or you can pick a custom OBS folder in Step 3.",
-                    )
+                    ))
                     .size(12.0)
                     .color(yami::TEXT_MUTED),
                 );
@@ -734,22 +882,26 @@ impl SetupWizardApp {
 
     /// Renders Step 2: Install Location & Shortcuts configuration.
     fn render_step_location(&mut self, ui: &mut egui::Ui) {
+        let lang = self.options.language;
         ui.label(
-            RichText::new("Install Location & Shortcuts")
+            RichText::new(i18n::tr(lang, "Install Location & Shortcuts"))
                 .size(19.0)
                 .strong()
                 .color(yami::TEXT_PRIMARY),
         );
         ui.add_space(4.0);
         ui.label(
-            RichText::new("Choose where ROBS Studio and its system shortcuts should be installed.")
-                .color(yami::TEXT_MUTED),
+            RichText::new(i18n::tr(
+                lang,
+                "Choose where ROBS Studio and its system shortcuts should be installed.",
+            ))
+            .color(yami::TEXT_MUTED),
         );
         ui.add_space(10.0);
 
         card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new("Destination Folder").strong());
+            ui.label(RichText::new(i18n::tr(lang, "Destination Folder")).strong());
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let edit = egui::TextEdit::singleline(&mut self.install_dir_input)
@@ -757,9 +909,9 @@ impl SetupWizardApp {
                 if ui.add(edit).changed() {
                     self.options.install_dir = PathBuf::from(self.install_dir_input.trim());
                 }
-                if ui.button("Browse...").clicked() {
-                    let mut dialog =
-                        rfd::FileDialog::new().set_title("Select ROBS Installation Directory");
+                if ui.button(i18n::tr(lang, "Browse...")).clicked() {
+                    let mut dialog = rfd::FileDialog::new()
+                        .set_title(i18n::tr(lang, "Select ROBS Installation Directory"));
                     if self.options.install_dir.is_dir() {
                         dialog = dialog.set_directory(&self.options.install_dir);
                     }
@@ -772,19 +924,16 @@ impl SetupWizardApp {
 
             ui.add_space(8.0);
             ui.label(
-                RichText::new(format!(
-                    "User Configuration Folder: {}",
-                    self.options.robs_config_dir.display()
-                ))
-                .size(12.0)
-                .color(yami::TEXT_MUTED),
+                RichText::new(i18n::user_config_folder(lang, &self.options.robs_config_dir))
+                    .size(12.0)
+                    .color(yami::TEXT_MUTED),
             );
 
             ui.add_space(4.0);
             match &self.options.source_binary {
                 Some(bin) if bin.is_file() => {
                     ui.label(
-                        RichText::new(format!("Local binary ready: {}", bin.display()))
+                        RichText::new(i18n::local_binary_ready(lang, bin))
                             .size(12.0)
                             .color(yami::SUCCESS),
                     );
@@ -792,25 +941,23 @@ impl SetupWizardApp {
                 _ => {
                     ui.checkbox(
                         &mut self.options.auto_download,
-                        format!(
-                            "Download latest ROBS Studio from GitHub Releases ({})",
-                            self.options.release_repo
-                        ),
+                        i18n::auto_download_checkbox(lang, &self.options.release_repo),
                     );
                     if self.options.auto_download {
                         ui.label(
-                            RichText::new(format!(
-                                "Will fetch the latest signed release from github.com/{}/releases",
-                                self.options.release_repo
+                            RichText::new(i18n::auto_download_note(
+                                lang,
+                                &self.options.release_repo,
                             ))
                             .size(11.5)
                             .color(yami::SUCCESS),
                         );
                     } else {
                         ui.label(
-                            RichText::new(
+                            RichText::new(i18n::tr(
+                                lang,
                                 "Auto-download disabled and no local robs binary found (only configuration and shortcuts will be set up).",
-                            )
+                            ))
                             .size(11.5)
                             .color(yami::WARNING),
                         );
@@ -823,37 +970,42 @@ impl SetupWizardApp {
 
         card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new("Desktop Integration").strong());
+            ui.label(RichText::new(i18n::tr(lang, "Desktop Integration")).strong());
             ui.add_space(6.0);
             ui.checkbox(
                 &mut self.options.create_start_menu_shortcut,
-                "Create Start Menu / Applications launcher shortcut",
+                i18n::tr(lang, "Create Start Menu / Applications launcher shortcut"),
             );
             ui.checkbox(
                 &mut self.options.create_desktop_shortcut,
-                "Create Desktop shortcut for ROBS Studio",
+                i18n::tr(lang, "Create Desktop shortcut for ROBS Studio"),
             );
             ui.checkbox(
                 &mut self.options.register_uninstaller,
-                "Install uninstaller and register in Windows Installed Apps",
+                i18n::tr(
+                    lang,
+                    "Install uninstaller and register in Windows Installed Apps",
+                ),
             );
         });
     }
 
     /// Renders Step 3: Legacy OBS Studio Migration preview and folder selector.
     fn render_step_obs_migration(&mut self, ui: &mut egui::Ui) {
+        let lang = self.options.language;
         ui.label(
-            RichText::new("Legacy OBS Studio Migration")
+            RichText::new(i18n::tr(lang, "Legacy OBS Studio Migration"))
                 .size(19.0)
                 .strong()
                 .color(yami::TEXT_PRIMARY),
         );
         ui.add_space(4.0);
         ui.label(
-            RichText::new(
+            RichText::new(i18n::tr(
+                lang,
                 "Import your existing OBS Studio settings, profiles, and scene collections 1:1. \
                  Your original OBS Studio folder is strictly read-only and is never modified.",
-            )
+            ))
             .color(yami::TEXT_MUTED),
         );
         ui.add_space(10.0);
@@ -862,28 +1014,39 @@ impl SetupWizardApp {
             ui.set_width(ui.available_width());
             ui.checkbox(
                 &mut self.options.migrate_legacy_obs,
-                RichText::new("Enable 1:1 non-destructive migration from legacy OBS Studio").strong(),
+                RichText::new(i18n::tr(
+                    lang,
+                    "Enable 1:1 non-destructive migration from legacy OBS Studio",
+                ))
+                .strong(),
             );
             ui.add_enabled(
                 self.options.migrate_legacy_obs,
                 egui::Checkbox::new(
                     &mut self.options.overwrite_obs_migration,
-                    "Overwrite previously migrated ROBS configs (re-import fresh from OBS)",
+                    i18n::tr(
+                        lang,
+                        "Overwrite previously migrated ROBS configs (re-import fresh from OBS)",
+                    ),
                 ),
             );
             ui.add_space(6.0);
 
             ui.add_enabled_ui(self.options.migrate_legacy_obs, |ui| {
-                ui.label(RichText::new("OBS Studio Configuration Folder").size(12.5));
+                ui.label(
+                    RichText::new(i18n::tr(lang, "OBS Studio Configuration Folder")).size(12.5),
+                );
                 ui.add_space(3.0);
                 ui.horizontal(|ui| {
                     let edit = egui::TextEdit::singleline(&mut self.obs_dir_input)
                         .desired_width((ui.available_width() - 165.0).max(120.0));
                     ui.add(edit);
 
-                    if ui.button("Browse...").clicked() {
-                        let mut dialog = rfd::FileDialog::new()
-                            .set_title("Select Legacy OBS Studio Config Folder");
+                    if ui.button(i18n::tr(lang, "Browse...")).clicked() {
+                        let mut dialog = rfd::FileDialog::new().set_title(i18n::tr(
+                            lang,
+                            "Select Legacy OBS Studio Config Folder",
+                        ));
                         if let Some(existing) = &self.options.obs_config_dir {
                             if existing.is_dir() {
                                 dialog = dialog.set_directory(existing);
@@ -895,7 +1058,7 @@ impl SetupWizardApp {
                         }
                     }
 
-                    if ui.button("Re-scan").clicked() {
+                    if ui.button(i18n::tr(lang, "Re-scan")).clicked() {
                         self.rescan_obs_directory();
                     }
                 });
@@ -913,10 +1076,10 @@ impl SetupWizardApp {
             card_frame().show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(
-                    RichText::new(format!(
-                        "Discovered: {} Profile(s) | {} Scene Collection(s)",
+                    RichText::new(i18n::obs_discovered_header(
+                        lang,
                         obs.profiles.len(),
-                        obs.collections.len()
+                        obs.collections.len(),
                     ))
                     .strong()
                     .color(yami::SUCCESS),
@@ -924,9 +1087,15 @@ impl SetupWizardApp {
                 ui.add_space(6.0);
 
                 ui.columns(2, |cols| {
-                    cols[0].label(RichText::new("Profiles").strong().color(yami::TEXT_MUTED));
+                    cols[0].label(
+                        RichText::new(i18n::tr(lang, "Profiles"))
+                            .strong()
+                            .color(yami::TEXT_MUTED),
+                    );
                     if obs.profiles.is_empty() {
-                        cols[0].label(RichText::new("(none)").color(yami::TEXT_MUTED));
+                        cols[0].label(
+                            RichText::new(i18n::tr(lang, "(none)")).color(yami::TEXT_MUTED),
+                        );
                     } else {
                         for profile in &obs.profiles {
                             let badge = if profile.has_service_json {
@@ -939,12 +1108,14 @@ impl SetupWizardApp {
                     }
 
                     cols[1].label(
-                        RichText::new("Scene Collections")
+                        RichText::new(i18n::tr(lang, "Scene Collections"))
                             .strong()
                             .color(yami::TEXT_MUTED),
                     );
                     if obs.collections.is_empty() {
-                        cols[1].label(RichText::new("(none)").color(yami::TEXT_MUTED));
+                        cols[1].label(
+                            RichText::new(i18n::tr(lang, "(none)")).color(yami::TEXT_MUTED),
+                        );
                     } else {
                         for col in &obs.collections {
                             let kb = col.size_bytes.div_ceil(1024);
@@ -957,10 +1128,11 @@ impl SetupWizardApp {
             card_frame().show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(
-                    RichText::new(
+                    RichText::new(i18n::tr(
+                        lang,
                         "No OBS Studio directory selected. Use Browse... to locate an existing \
                          obs-studio config folder, or proceed without migration.",
-                    )
+                    ))
                     .size(12.0)
                     .color(yami::TEXT_MUTED),
                 );
@@ -970,18 +1142,20 @@ impl SetupWizardApp {
 
     /// Renders Step 4: Live Hardware Auto-Configuration recommendation.
     fn render_step_autoconfig(&mut self, ui: &mut egui::Ui) {
+        let lang = self.options.language;
         ui.label(
-            RichText::new("Hardware Auto-Configuration")
+            RichText::new(i18n::tr(lang, "Hardware Auto-Configuration"))
                 .size(19.0)
                 .strong()
                 .color(yami::TEXT_PRIMARY),
         );
         ui.add_space(4.0);
         ui.label(
-            RichText::new(
+            RichText::new(i18n::tr(
+                lang,
                 "ROBS inspected your CPU and memory to recommend balanced broadcast and \
                  crash-resilient Hybrid MP4 recording defaults.",
-            )
+            ))
             .color(yami::TEXT_MUTED),
         );
         ui.add_space(10.0);
@@ -990,8 +1164,9 @@ impl SetupWizardApp {
             ui.set_width(ui.available_width());
             ui.checkbox(
                 &mut self.options.apply_hardware_autoconfig,
-                RichText::new(format!(
-                    "Generate tuned hardware profile (profiles/{AUTOCONFIG_PROFILE_NAME}.toml)"
+                RichText::new(i18n::autoconfig_profile_checkbox(
+                    lang,
+                    AUTOCONFIG_PROFILE_NAME,
                 ))
                 .strong(),
             );
@@ -1003,17 +1178,17 @@ impl SetupWizardApp {
                 .show(ui, |ui| {
                     spec_row(
                         ui,
-                        "Detected CPU",
-                        &format!("{} logical core(s)", self.recommendation.cpu_cores),
+                        i18n::tr(lang, "Detected CPU"),
+                        &i18n::cpu_cores_value(lang, self.recommendation.cpu_cores),
                     );
                     spec_row(
                         ui,
-                        "Detected RAM",
+                        i18n::tr(lang, "Detected RAM"),
                         &format!("{} GB", self.recommendation.total_memory_gb),
                     );
                     spec_row(
                         ui,
-                        "Base Canvas",
+                        i18n::tr(lang, "Base Canvas"),
                         &format!(
                             "{} x {}",
                             self.recommendation.canvas_width, self.recommendation.canvas_height
@@ -1021,7 +1196,7 @@ impl SetupWizardApp {
                     );
                     spec_row(
                         ui,
-                        "Scaled Output",
+                        i18n::tr(lang, "Scaled Output"),
                         &format!(
                             "{} x {} @ {} FPS",
                             self.recommendation.output_width,
@@ -1031,7 +1206,7 @@ impl SetupWizardApp {
                     );
                     spec_row(
                         ui,
-                        "Bitrate (Video / Audio)",
+                        i18n::tr(lang, "Bitrate (Video / Audio)"),
                         &format!(
                             "{} kbps / {} kbps",
                             self.recommendation.video_bitrate_kbps,
@@ -1040,7 +1215,7 @@ impl SetupWizardApp {
                     );
                     spec_row(
                         ui,
-                        "Recording Format",
+                        i18n::tr(lang, "Recording Format"),
                         &format!("Hybrid MP4 ({})", self.recommendation.recording_format),
                     );
                 });
@@ -1051,14 +1226,15 @@ impl SetupWizardApp {
         banner_frame(Color32::from_rgb(28, 38, 62), yami::ACCENT).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(
-                RichText::new(&self.recommendation.summary)
+                RichText::new(i18n::hardware_summary(lang, &self.recommendation))
                     .size(12.5)
                     .color(yami::TEXT_PRIMARY),
             );
             ui.label(
-                RichText::new(
+                RichText::new(i18n::tr(
+                    lang,
                     "Note: If legacy OBS migration creates global.toml, your migrated active profile is preserved.",
-                )
+                ))
                 .size(11.5)
                 .color(yami::TEXT_MUTED),
             );
@@ -1067,13 +1243,16 @@ impl SetupWizardApp {
 
     /// Renders Step 5: Live animated background progress or clean Finish page.
     fn render_step_complete(&mut self, ui: &mut egui::Ui) {
+        let lang = self.options.language;
         if let Some(task) = &self.install_task {
             self.render_installing_progress(ui, task);
             return;
         }
 
         let Some(result) = self.install_result.clone() else {
-            ui.label(RichText::new("Preparing installation...").color(yami::TEXT_MUTED));
+            ui.label(
+                RichText::new(i18n::tr(lang, "Preparing installation...")).color(yami::TEXT_MUTED),
+            );
             return;
         };
 
@@ -1087,9 +1266,9 @@ impl SetupWizardApp {
                         ui.add_space(6.0);
                         ui.vertical(|ui| {
                             let title = if self.options.dry_run {
-                                "Dry-Run Preview Complete"
+                                i18n::tr(lang, "Dry-Run Preview Complete")
                             } else {
-                                "ROBS Studio Installation Complete"
+                                i18n::tr(lang, "ROBS Studio Installation Complete")
                             };
                             ui.label(
                                 RichText::new(title)
@@ -1098,12 +1277,9 @@ impl SetupWizardApp {
                                     .color(yami::SUCCESS),
                             );
                             ui.label(
-                                RichText::new(format!(
-                                    "Installed to {}",
-                                    self.options.install_dir.display()
-                                ))
-                                .size(12.0)
-                                .color(yami::TEXT_PRIMARY),
+                                RichText::new(i18n::installed_to(lang, &self.options.install_dir))
+                                    .size(12.0)
+                                    .color(yami::TEXT_PRIMARY),
                             );
                         });
                     });
@@ -1127,23 +1303,26 @@ impl SetupWizardApp {
                         can_launch,
                         egui::Checkbox::new(
                             &mut self.launch_on_finish,
-                            RichText::new("Launch ROBS Studio when setup closes")
+                            RichText::new(i18n::tr(lang, "Launch ROBS Studio when setup closes"))
                                 .strong()
                                 .color(yami::TEXT_PRIMARY),
                         ),
                     );
                     if !can_launch {
                         let note = if self.options.dry_run {
-                            "Disabled in dry-run preview mode."
+                            i18n::tr(lang, "Disabled in dry-run preview mode.")
                         } else {
-                            "ROBS Studio binary was not installed (check Installation details below)."
+                            i18n::tr(
+                                lang,
+                                "ROBS Studio binary was not installed (check Installation details below).",
+                            )
                         };
                         ui.label(RichText::new(note).size(11.5).color(yami::TEXT_MUTED));
                     } else if !report.warnings.is_empty() {
                         ui.label(
-                            RichText::new(format!(
-                                "Completed with {} non-fatal notice(s). Expand Installation details to review.",
-                                report.warnings.len()
+                            RichText::new(i18n::completed_with_warnings(
+                                lang,
+                                report.warnings.len(),
                             ))
                             .size(11.5)
                             .color(yami::WARNING),
@@ -1157,32 +1336,29 @@ impl SetupWizardApp {
                     card_frame().show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.label(
-                            RichText::new("Legacy OBS Migration Summary")
+                            RichText::new(i18n::tr(lang, "Legacy OBS Migration Summary"))
                                 .strong()
                                 .color(yami::ACCENT_LIGHT),
                         );
                         ui.add_space(4.0);
                         ui.label(
-                            RichText::new(format!(
-                                "Global config: {} | Profiles: {} | Scene Collections: {}",
-                                if mig.global_migrated {
-                                    "Migrated"
-                                } else {
-                                    "Preserved"
-                                },
+                            RichText::new(i18n::migration_summary_line(
+                                lang,
+                                mig.global_migrated,
                                 mig.profiles_migrated.len(),
-                                mig.collections_migrated.len()
+                                mig.collections_migrated.len(),
                             ))
                             .size(12.5),
                         );
                         for (name, stats) in &mig.collections_migrated {
                             ui.label(
-                                RichText::new(format!(
-                                    "  - {name}: {} scene(s), {} source(s), {} filter(s), {} transition(s)",
+                                RichText::new(i18n::collection_stats_line(
+                                    lang,
+                                    name,
                                     stats.scenes_imported,
                                     stats.sources_imported,
                                     stats.filters_imported,
-                                    stats.transitions_imported
+                                    stats.transitions_imported,
                                 ))
                                 .size(11.5)
                                 .color(yami::TEXT_MUTED),
@@ -1196,10 +1372,11 @@ impl SetupWizardApp {
                 card_frame().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     egui::CollapsingHeader::new(
-                        RichText::new("Installation details")
+                        RichText::new(i18n::tr(lang, "Installation details"))
                             .strong()
                             .color(yami::TEXT_PRIMARY),
                     )
+                    .id_salt("install_details_log")
                     .default_open(false)
                     .show(ui, |ui| {
                         ui.add_space(4.0);
@@ -1235,7 +1412,7 @@ impl SetupWizardApp {
                         ui.add_space(6.0);
                         ui.vertical(|ui| {
                             ui.label(
-                                RichText::new("Installation Failed")
+                                RichText::new(i18n::tr(lang, "Installation Failed"))
                                     .size(17.0)
                                     .strong()
                                     .color(yami::ERROR),
@@ -1250,16 +1427,20 @@ impl SetupWizardApp {
 
     /// Renders the smooth animated background progress card during installation.
     fn render_installing_progress(&self, ui: &mut egui::Ui, task: &BackgroundInstallTask) {
+        let lang = self.options.language;
         ui.label(
-            RichText::new("Installing ROBS Studio")
+            RichText::new(i18n::tr(lang, "Installing ROBS Studio"))
                 .size(20.0)
                 .strong()
                 .color(yami::TEXT_PRIMARY),
         );
         ui.add_space(4.0);
         ui.label(
-            RichText::new("Please wait while Setup installs ROBS Studio on your computer.")
-                .color(yami::TEXT_MUTED),
+            RichText::new(i18n::tr(
+                lang,
+                "Please wait while Setup installs ROBS Studio on your computer.",
+            ))
+            .color(yami::TEXT_MUTED),
         );
         ui.add_space(16.0);
 
@@ -1268,7 +1449,7 @@ impl SetupWizardApp {
             let pct = (task.displayed_fraction * 100.0).round().clamp(1.0, 99.0) as u32;
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(&task.status_text)
+                    RichText::new(i18n::tr_progress_status(lang, &task.status_text))
                         .strong()
                         .color(yami::TEXT_PRIMARY),
                 );
@@ -1290,12 +1471,9 @@ impl SetupWizardApp {
 
             ui.add_space(10.0);
             ui.label(
-                RichText::new(format!(
-                    "Destination: {}",
-                    self.options.install_dir.display()
-                ))
-                .size(12.0)
-                .color(yami::TEXT_MUTED),
+                RichText::new(i18n::destination_line(lang, &self.options.install_dir))
+                    .size(12.0)
+                    .color(yami::TEXT_MUTED),
             );
         });
     }
@@ -1304,52 +1482,56 @@ impl SetupWizardApp {
     fn render_footer(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let installing = self.is_installing();
+        let lang = self.options.language;
 
         ui.horizontal(|ui| {
             if self.step != WizardStep::InstallAndComplete {
-                if ui.button("Cancel").clicked() {
+                if ui.button(i18n::tr(lang, "Cancel")).clicked() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             } else if installing {
                 ui.label(
-                    RichText::new("Installing in background...")
+                    RichText::new(i18n::tr(lang, "Installing in background..."))
                         .size(12.0)
                         .color(yami::TEXT_MUTED),
                 );
             } else if self.options.dry_run {
                 ui.label(
-                    RichText::new("Dry-run preview mode - no disk changes made")
-                        .size(11.5)
-                        .color(yami::WARNING),
+                    RichText::new(i18n::tr(
+                        lang,
+                        "Dry-run preview mode - no disk changes made",
+                    ))
+                    .size(11.5)
+                    .color(yami::WARNING),
                 );
             }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 match self.step {
                     WizardStep::Welcome | WizardStep::InstallLocation | WizardStep::ObsMigration => {
-                        if accent_button(ui, "Next >").clicked() {
+                        if accent_button(ui, i18n::tr(lang, "Next >")).clicked() {
                             if let Some(next) = self.step.next() {
                                 self.step = next;
                             }
                         }
                         if let Some(prev) = self.step.prev() {
                             ui.add_space(6.0);
-                            if ui.button("< Back").clicked() {
+                            if ui.button(i18n::tr(lang, "< Back")).clicked() {
                                 self.step = prev;
                             }
                         }
                     }
                     WizardStep::HardwareAutoConfig => {
                         let install_label = if self.options.dry_run {
-                            "Preview Install"
+                            i18n::tr(lang, "Preview Install")
                         } else {
-                            "Install"
+                            i18n::tr(lang, "Install")
                         };
                         if accent_button(ui, install_label).clicked() {
                             self.trigger_install();
                         }
                         ui.add_space(6.0);
-                        if ui.button("< Back").clicked() {
+                        if ui.button(i18n::tr(lang, "< Back")).clicked() {
                             self.step = WizardStep::ObsMigration;
                         }
                     }
@@ -1357,11 +1539,11 @@ impl SetupWizardApp {
                         if installing {
                             ui.add_enabled(
                                 false,
-                                egui::Button::new("Installing...")
+                                egui::Button::new(i18n::tr(lang, "Installing..."))
                                     .min_size(Vec2::new(105.0, 28.0)),
                             );
                         } else if matches!(self.install_result, Some(Ok(_))) {
-                            if accent_button(ui, "Finish").clicked() {
+                            if accent_button(ui, i18n::tr(lang, "Finish")).clicked() {
                                 if self.launch_on_finish
                                     && !self.options.dry_run
                                     && self.resolved_launch_binary().is_some()
@@ -1372,15 +1554,15 @@ impl SetupWizardApp {
                                 }
                             }
                         } else {
-                            if ui.button("Close").clicked() {
+                            if ui.button(i18n::tr(lang, "Close")).clicked() {
                                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                             }
                             ui.add_space(6.0);
-                            if accent_button(ui, "Retry Install").clicked() {
+                            if accent_button(ui, i18n::tr(lang, "Retry Install")).clicked() {
                                 self.trigger_install();
                             }
                             ui.add_space(6.0);
-                            if ui.button("< Back").clicked() {
+                            if ui.button(i18n::tr(lang, "< Back")).clicked() {
                                 self.step = WizardStep::HardwareAutoConfig;
                             }
                         }
@@ -1393,6 +1575,12 @@ impl SetupWizardApp {
 
 impl eframe::App for SetupWizardApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if self.last_title_language != self.options.language {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(
+                i18n::window_title(self.options.language).to_owned(),
+            ));
+            self.last_title_language = self.options.language;
+        }
         if self.poll_install() {
             ui.ctx().request_repaint_after(Duration::from_millis(16));
         }
@@ -1463,8 +1651,9 @@ fn load_setup_icon() -> Option<egui::IconData> {
 ///
 /// Propagates any windowing or graphics initialization error from [`eframe::run_native`].
 pub fn run_wizard(initial_options: InstallOptions) -> eframe::Result {
+    let title = i18n::window_title(initial_options.language);
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("ROBS Studio Setup")
+        .with_title(title)
         .with_inner_size([760.0, 520.0])
         .with_min_inner_size([680.0, 480.0]);
     if let Some(icon) = load_setup_icon() {
@@ -1477,7 +1666,7 @@ pub fn run_wizard(initial_options: InstallOptions) -> eframe::Result {
     };
 
     eframe::run_native(
-        "ROBS Studio Setup",
+        title,
         native_options,
         Box::new(move |cc| {
             apply_setup_theme(&cc.egui_ctx);
@@ -1763,6 +1952,7 @@ mod tests {
             overwrite_obs_migration: false,
             obs_config_dir: None,
             apply_hardware_autoconfig: true,
+            language: UiLanguage::EnUs,
             dry_run: true,
         };
 

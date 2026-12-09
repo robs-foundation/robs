@@ -21,6 +21,9 @@ use robs_migrate::MigrationReport;
 use crate::dialogs::render_dialogs;
 use crate::docks::{default_dock_state, dock_kind_from_key, render_dock_by_kind};
 use crate::hotkeys::HotkeyDispatcher;
+use crate::i18n::{
+    UiLanguage, active_language, preview_language_override, set_active_language, tr,
+};
 use crate::icons::{Icon, flat_icon_button};
 use crate::menubar::{handle_global_shortcuts, render_menu_bar};
 use crate::preview::render_preview_workspace;
@@ -1387,6 +1390,8 @@ pub struct RobsApp {
     last_density: UiDensity,
     /// Most recently applied UI font scale multiplier to avoid redundant theme rebuilds.
     last_font_scale: f32,
+    /// Most recently applied UI display language to detect window title updates.
+    last_language: UiLanguage,
     /// Most recently applied profile name for zero-allocation window title change detection.
     last_profile_name: String,
     /// Most recently applied scene collection name for zero-allocation window title checks.
@@ -1445,6 +1450,7 @@ impl RobsApp {
             profile_name,
             collection_name,
             enable_auto_updates,
+            initial_language,
         ) = {
             let eng = runtime.engine.read();
             (
@@ -1454,13 +1460,16 @@ impl RobsApp {
                 eng.profile.name.clone(),
                 eng.collection.name.clone(),
                 eng.global.enable_auto_updates,
+                UiLanguage::from_code(&eng.global.language),
             )
         };
         initial_ui_cfg.font_scale = clamp_font_scale(initial_ui_cfg.font_scale);
 
         apply_obs_theme(&cc.egui_ctx, &initial_ui_cfg);
+        set_active_language(&cc.egui_ctx, initial_language);
 
-        let initial_title = format_window_title(&profile_name, &collection_name);
+        let initial_title =
+            format_window_title_localized(&profile_name, &collection_name, initial_language);
         cc.egui_ctx
             .send_viewport_cmd(egui::ViewportCommand::Title(initial_title.clone()));
 
@@ -1473,7 +1482,10 @@ impl RobsApp {
 
         let initial_dock_state = build_initial_dock_state(&initial_dock_layout);
         let mut ui_state = UiState::new(initial_dock_state);
-        let banner = format_startup_banner(runtime.auto_migrated_report.as_ref());
+        let banner = format_startup_banner_localized(
+            runtime.auto_migrated_report.as_ref(),
+            initial_language,
+        );
         ui_state.set_status(banner);
         if enable_auto_updates {
             ui_state.updater.check_for_updates(true);
@@ -1526,6 +1538,7 @@ impl RobsApp {
             last_theme_variant: initial_ui_cfg.theme_variant,
             last_density: initial_ui_cfg.density,
             last_font_scale: initial_ui_cfg.font_scale,
+            last_language: initial_language,
             last_profile_name: profile_name,
             last_collection_name: collection_name,
             last_window_title: initial_title,
@@ -1600,6 +1613,7 @@ impl RobsApp {
         runtime: &StudioRuntime,
         ui_state: &mut UiState,
         action: DockCardAction,
+        lang: UiLanguage,
     ) {
         match action {
             DockCardAction::Close(kind) => {
@@ -1612,8 +1626,12 @@ impl RobsApp {
                         placement.visible = false;
                     }
                 }
-                ui_state
-                    .set_status(format!("Hidden '{}' dock (restore in Docks menu)", kind.title()));
+                let title = tr(lang, kind.title());
+                ui_state.set_status(if lang.is_zh() {
+                    format!("已隐藏“{title}”停靠窗口（可在“停靠窗口”菜单恢复）")
+                } else {
+                    format!("Hidden '{title}' dock (restore in Docks menu)")
+                });
             }
             DockCardAction::CycleArea(kind) => {
                 let next_area = {
@@ -1646,11 +1664,13 @@ impl RobsApp {
                         area
                     }
                 };
-                ui_state.set_status(format!(
-                    "Moved '{}' dock to {}",
-                    kind.title(),
-                    dock_area_label(next_area)
-                ));
+                let title = tr(lang, kind.title());
+                let area_label = tr(lang, dock_area_label(next_area));
+                ui_state.set_status(if lang.is_zh() {
+                    format!("已将“{title}”停靠窗口移至{area_label}")
+                } else {
+                    format!("Moved '{title}' dock to {area_label}")
+                });
             }
         }
     }
@@ -1735,14 +1755,25 @@ impl eframe::App for RobsApp {
             runtime.sync_compositor_dimensions(frame.wgpu_render_state());
         }
 
-        // Snapshot UI layout preferences, appearance signature, target FPS cap, and detect title
-        // bar changes with zero per-frame String allocations in the steady state.
+        // Snapshot UI layout preferences, appearance signature, active language, target FPS cap,
+        // and detect title bar changes with zero per-frame String allocations in the steady state.
         let preview_override = preview_theme_override(&ctx);
-        let (show_status_bar, docks_locked, target_fps, updated_title_parts, updated_appearance) = {
+        let preview_lang_override = preview_language_override(&ctx);
+        let (
+            show_status_bar,
+            docks_locked,
+            target_fps,
+            effective_lang,
+            updated_title_parts,
+            updated_appearance,
+        ) = {
             let eng = runtime.engine.read();
             let ui_cfg = &eng.global.ui;
+            let effective_lang = preview_lang_override
+                .unwrap_or_else(|| UiLanguage::from_code(&eng.global.language));
             let title_changed = eng.profile.name.as_str() != self.last_profile_name
-                || eng.collection.name.as_str() != self.last_collection_name;
+                || eng.collection.name.as_str() != self.last_collection_name
+                || effective_lang != self.last_language;
             let title_parts = if title_changed {
                 Some((eng.profile.name.clone(), eng.collection.name.clone()))
             } else {
@@ -1769,16 +1800,20 @@ impl eframe::App for RobsApp {
                 ui_cfg.show_status_bar,
                 ui_cfg.docks_locked,
                 eng.profile.video.fps(),
+                effective_lang,
                 title_parts,
                 next_appearance,
             )
         };
+        set_active_language(&ctx, effective_lang);
 
-        // Keep OS window title synchronized with active Profile and Scene Collection like OBS.
+        // Keep OS window title synchronized with active Profile, Scene Collection, and Language.
         if let Some((profile_name, collection_name)) = updated_title_parts {
-            let desired_title = format_window_title(&profile_name, &collection_name);
+            let desired_title =
+                format_window_title_localized(&profile_name, &collection_name, effective_lang);
             self.last_profile_name = profile_name;
             self.last_collection_name = collection_name;
+            self.last_language = effective_lang;
             if desired_title != self.last_window_title {
                 self.last_window_title = desired_title.clone();
                 ctx.send_viewport_cmd(egui::ViewportCommand::Title(desired_title));
@@ -1842,7 +1877,22 @@ impl eframe::App for RobsApp {
             self.ui_state.show_updater = true;
         }
         if let Some(msg) = update_poll.status_message {
-            self.ui_state.set_status(msg);
+            let localized = if effective_lang.is_zh() {
+                if let Some(tag) = msg.strip_prefix("Update available: ") {
+                    format!("有可用更新：{tag}")
+                } else if let Some(tag) = msg.strip_prefix("Hotfix update available: ") {
+                    format!("有可用热修复更新：{tag}")
+                } else if msg == "ROBS Studio is up to date" {
+                    "ROBS Studio 已是最新版本".to_owned()
+                } else if msg == "Update installed; restarting ROBS Studio..." {
+                    "更新已安装，正在重启 ROBS Studio...".to_owned()
+                } else {
+                    msg
+                }
+            } else {
+                msg
+            };
+            self.ui_state.set_status(localized);
         }
         if update_poll.close_app_for_restart {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -2066,7 +2116,7 @@ impl eframe::App for RobsApp {
         }
 
         for action in pending_actions {
-            Self::apply_dock_card_action(&runtime, &mut self.ui_state, action);
+            Self::apply_dock_card_action(&runtime, &mut self.ui_state, action, effective_lang);
         }
 
         // 4. Central Panel — Interactive GPU Preview / Studio Mode workspace.
@@ -2185,9 +2235,10 @@ fn render_dock_card(
             .max_rect(header_inner),
     );
     header_ui.set_clip_rect(header_rect);
+    let lang = active_language(header_ui.ctx());
     header_ui.horizontal_centered(|ui| {
         ui.label(
-            egui::RichText::new(kind.title())
+            egui::RichText::new(tr(lang, kind.title()))
                 .strong()
                 .color(palette.text)
                 .size(12.5),
@@ -2204,7 +2255,7 @@ fn render_dock_card(
                     Vec2::splat(18.0),
                     Icon::Undock,
                     palette.text_muted,
-                    "Move dock to next area",
+                    tr(lang, "Move dock to next area"),
                 )
                 .clicked()
                 {
@@ -2269,7 +2320,7 @@ fn dock_header_close_button(ui: &mut egui::Ui, size: Vec2) -> egui::Response {
         ui.painter()
             .line_segment([inner.right_top(), inner.left_bottom()], stroke);
     }
-    response.on_hover_text("Close dock")
+    response.on_hover_text(tr(active_language(ui.ctx()), "Close dock"))
 }
 
 /// Builds the initial [`egui_dock::DockState`] reflecting visible docks from `layout` so the
@@ -2529,13 +2580,33 @@ fn sanitize_panel_size(raw: f32, default: f32, min_size: f32, max_size: f32) -> 
 /// Formats the authentic OBS Studio window title bar string for the active profile and collection.
 #[must_use]
 pub fn format_window_title(profile_name: &str, collection_name: &str) -> String {
-    format!(
-        "ROBS {} (64-bit, {}) - Profile: {} - Scenes: {}",
-        env!("CARGO_PKG_VERSION"),
-        std::env::consts::OS,
-        profile_name,
-        collection_name
-    )
+    format_window_title_localized(profile_name, collection_name, UiLanguage::EnUs)
+}
+
+/// Formats the OBS Studio window title bar string localized for `lang`.
+#[must_use]
+pub fn format_window_title_localized(
+    profile_name: &str,
+    collection_name: &str,
+    lang: UiLanguage,
+) -> String {
+    if lang.is_zh() {
+        format!(
+            "ROBS {} (64位, {}) - 配置文件：{} - 场景：{}",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            profile_name,
+            collection_name
+        )
+    } else {
+        format!(
+            "ROBS {} (64-bit, {}) - Profile: {} - Scenes: {}",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            profile_name,
+            collection_name
+        )
+    }
 }
 
 /// Clamps the UI font scaling factor to a safe, legible range.
@@ -2567,15 +2638,30 @@ pub fn should_reapply_font_scale(last_scale: f32, next_scale: f32) -> bool {
 /// Builds the startup status bar banner, highlighting any auto-migrated legacy OBS Studio settings.
 #[must_use]
 pub fn format_startup_banner(report: Option<&MigrationReport>) -> String {
+    format_startup_banner_localized(report, UiLanguage::EnUs)
+}
+
+/// Builds the startup status bar banner localized for `lang`.
+#[must_use]
+pub fn format_startup_banner_localized(
+    report: Option<&MigrationReport>,
+    lang: UiLanguage,
+) -> String {
     match report {
         Some(rep) => {
             let profiles = rep.profiles_migrated.len();
             let collections = rep.collections_migrated.len();
-            format!(
-                "Auto-migrated OBS Studio settings ({profiles} profile(s), {collections} scene collection(s))"
-            )
+            if lang.is_zh() {
+                format!(
+                    "已自动迁移 OBS Studio 设置（{profiles} 个配置文件，{collections} 个场景集合）"
+                )
+            } else {
+                format!(
+                    "Auto-migrated OBS Studio settings ({profiles} profile(s), {collections} scene collection(s))"
+                )
+            }
         }
-        None => "ROBS Studio ready".to_owned(),
+        None => tr(lang, "ROBS Studio ready").to_owned(),
     }
 }
 

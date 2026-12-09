@@ -21,6 +21,7 @@ use robs_media::{
 };
 
 use crate::dialogs::dialog_footer_height;
+use crate::i18n::{active_language, tr, tr_clip_phase};
 use crate::icons::{Icon, flat_icon_button};
 use crate::menubar::{NAME_PROMPT_DATA_KEY, NamePromptKind, NamePromptState, open_folder_in_os};
 use crate::runtime::StudioRuntime;
@@ -302,13 +303,14 @@ pub fn render_name_prompt_modal(
         return;
     };
 
+    let lang = active_language(ctx);
     let mut open = true;
     let mut confirmed = false;
     let mut cancelled = false;
     let trimmed = state.draft_name.trim().to_owned();
     let can_confirm = !trimmed.is_empty();
 
-    egui::Window::new(state.kind.title())
+    egui::Window::new(tr(lang, state.kind.title()))
         .id(egui::Id::unique("robs_name_prompt_window"))
         .open(&mut open)
         .resizable(false)
@@ -317,12 +319,12 @@ pub fn render_name_prompt_modal(
         .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
         .fixed_size(Vec2::new(380.0, 148.0))
         .show(ctx, |ui| {
-            ui.label(state.kind.prompt_label());
+            ui.label(tr(lang, state.kind.prompt_label()));
             ui.add_space(4.0);
             let resp = ui.add(
                 egui::TextEdit::singleline(&mut state.draft_name)
                     .desired_width(f32::INFINITY)
-                    .hint_text("Enter name..."),
+                    .hint_text(tr(lang, "Enter name...")),
             );
             if state.needs_focus {
                 resp.request_focus();
@@ -338,17 +340,22 @@ pub fn render_name_prompt_modal(
             if let Some(err) = &state.error {
                 ui.label(RichText::new(err).small().color(RED));
             } else if trimmed.is_empty() {
-                ui.label(RichText::new("Name cannot be empty.").small().color(TEXT_MUTED));
+                ui.label(
+                    RichText::new(tr(lang, "Name cannot be empty."))
+                        .small()
+                        .color(TEXT_MUTED),
+                );
             } else {
                 ui.add_space(16.0);
             }
 
             ui.separator();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Cancel").clicked() {
+                if ui.button(tr(lang, "Cancel")).clicked() {
                     cancelled = true;
                 }
-                let ok_btn = egui::Button::new(RichText::new("OK").strong()).fill(PRIMARY);
+                let ok_btn =
+                    egui::Button::new(RichText::new(tr(lang, "OK")).strong()).fill(PRIMARY);
                 if ui.add_enabled(can_confirm, ok_btn).clicked() {
                     confirmed = true;
                 }
@@ -366,18 +373,39 @@ pub fn render_name_prompt_modal(
         };
         match result {
             Ok(()) => {
-                let status = match state.kind {
-                    NamePromptKind::NewProfile => format!("Created profile '{trimmed}'"),
-                    NamePromptKind::DuplicateProfile => format!("Duplicated profile as '{trimmed}'"),
-                    NamePromptKind::RenameProfile => format!("Renamed profile to '{trimmed}'"),
-                    NamePromptKind::NewCollection => {
-                        format!("Created scene collection '{trimmed}'")
+                let status = if lang.is_zh() {
+                    match state.kind {
+                        NamePromptKind::NewProfile => format!("已创建配置文件“{trimmed}”"),
+                        NamePromptKind::DuplicateProfile => {
+                            format!("已复制配置文件为“{trimmed}”")
+                        }
+                        NamePromptKind::RenameProfile => {
+                            format!("已将配置文件重命名为“{trimmed}”")
+                        }
+                        NamePromptKind::NewCollection => format!("已创建场景集合“{trimmed}”"),
+                        NamePromptKind::DuplicateCollection => {
+                            format!("已复制场景集合为“{trimmed}”")
+                        }
+                        NamePromptKind::RenameCollection => {
+                            format!("已将场景集合重命名为“{trimmed}”")
+                        }
                     }
-                    NamePromptKind::DuplicateCollection => {
-                        format!("Duplicated scene collection as '{trimmed}'")
-                    }
-                    NamePromptKind::RenameCollection => {
-                        format!("Renamed scene collection to '{trimmed}'")
+                } else {
+                    match state.kind {
+                        NamePromptKind::NewProfile => format!("Created profile '{trimmed}'"),
+                        NamePromptKind::DuplicateProfile => {
+                            format!("Duplicated profile as '{trimmed}'")
+                        }
+                        NamePromptKind::RenameProfile => format!("Renamed profile to '{trimmed}'"),
+                        NamePromptKind::NewCollection => {
+                            format!("Created scene collection '{trimmed}'")
+                        }
+                        NamePromptKind::DuplicateCollection => {
+                            format!("Duplicated scene collection as '{trimmed}'")
+                        }
+                        NamePromptKind::RenameCollection => {
+                            format!("Renamed scene collection to '{trimmed}'")
+                        }
                     }
                 };
                 ui_state.set_status(status);
@@ -415,13 +443,14 @@ pub fn render_remux_dialog(
     let state_id = egui::Id::unique("robs_remux_dialog_state");
     let mut state = ctx.data_mut(|d| d.get_temp_mut_or_default::<RemuxDialogState>(state_id).clone());
 
+    let lang = active_language(ctx);
     let mut open = ui_state.show_remux;
     let mut close_clicked = false;
     let mut run_remux = false;
 
     let can_remux = !state.source_path.trim().is_empty() && !state.target_path.trim().is_empty();
 
-    egui::Window::new("Remux Recordings")
+    egui::Window::new(tr(lang, "Remux Recordings"))
         .id(egui::Id::unique("robs_remux_window"))
         .open(&mut open)
         .resizable(true)
@@ -437,13 +466,13 @@ pub fn render_remux_dialog(
                 .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(8, 6)))
                 .show(ui, |ui| {
                     ui.horizontal_centered(|ui| {
-                        let remux_btn =
-                            egui::Button::new(RichText::new("Remux").strong()).fill(PRIMARY);
+                        let remux_btn = egui::Button::new(RichText::new(tr(lang, "Remux")).strong())
+                            .fill(PRIMARY);
                         if ui.add_enabled(can_remux, remux_btn).clicked() {
                             run_remux = true;
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Close").clicked() {
+                            if ui.button(tr(lang, "Close")).clicked() {
                                 close_clicked = true;
                             }
                         });
@@ -458,9 +487,10 @@ pub fn render_remux_dialog(
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             ui.label(
-                                RichText::new(
+                                RichText::new(tr(
+                                    lang,
                                     "Remux recorded FLV, MKV, MOV, or fragmented MP4 files into a standard MP4 container without re-encoding.",
-                                )
+                                ))
                                 .color(TEXT_MUTED),
                             );
                             ui.add_space(10.0);
@@ -472,18 +502,21 @@ pub fn render_remux_dialog(
                                     .spacing([8.0, 8.0])
                                     .show(ui, |ui| {
                                         let edit_w = (ui.available_width() - 210.0).max(180.0);
-                                        ui.label("OBS Recording:");
+                                        ui.label(tr(lang, "OBS Recording:"));
                                         let src_changed = ui
                                             .add(
                                                 egui::TextEdit::singleline(&mut state.source_path)
                                                     .desired_width(edit_w)
-                                                    .hint_text("Select source recording file..."),
+                                                    .hint_text(tr(
+                                                        lang,
+                                                        "Select source recording file...",
+                                                    )),
                                             )
                                             .changed();
-                                        if ui.button("Browse...").clicked() {
+                                        if ui.button(tr(lang, "Browse...")).clicked() {
                                             let rec_dir = runtime.recordings_dir();
                                             let mut dlg = rfd::FileDialog::new().add_filter(
-                                                "Recordings",
+                                                tr(lang, "Recordings"),
                                                 &["flv", "mkv", "ts", "mov", "mp4"],
                                             );
                                             if rec_dir.is_dir() {
@@ -507,16 +540,16 @@ pub fn render_remux_dialog(
                                         }
                                         ui.end_row();
 
-                                        ui.label("Target File:");
+                                        ui.label(tr(lang, "Target File:"));
                                         ui.add(
                                             egui::TextEdit::singleline(&mut state.target_path)
                                                 .desired_width(edit_w)
-                                                .hint_text("Output .mp4 path..."),
+                                                .hint_text(tr(lang, "Output .mp4 path...")),
                                         );
-                                        if ui.button("Browse...").clicked() {
+                                        if ui.button(tr(lang, "Browse...")).clicked() {
                                             let rec_dir = runtime.recordings_dir();
                                             let mut dlg = rfd::FileDialog::new()
-                                                .add_filter("MP4 Video", &["mp4"]);
+                                                .add_filter(tr(lang, "MP4 Video"), &["mp4"]);
                                             if rec_dir.is_dir() {
                                                 dlg = dlg.set_directory(&rec_dir);
                                             }
@@ -549,7 +582,11 @@ pub fn render_remux_dialog(
                 state.status = Some((true, summary));
             }
             Err(err) => {
-                ui_state.set_status(format!("Remux failed: {err}"));
+                ui_state.set_status(if lang.is_zh() {
+                    format!("封装失败：{err}")
+                } else {
+                    format!("Remux failed: {err}")
+                });
                 state.status = Some((false, err));
             }
         }
@@ -636,6 +673,7 @@ pub fn render_clip_compressor_dialog(
         state.target_size_mb = saved_target;
     }
 
+    let lang = active_language(ctx);
     // Poll active background compression job without blocking UI.
     let mut running_progress: Option<(f32, String)> = None;
     if let Some(job_arc) = state.active_job.clone() {
@@ -647,15 +685,26 @@ pub fn render_clip_compressor_dialog(
                 Ok(done) => {
                     let in_mb = done.input_bytes as f64 / BYTES_PER_TARGET_MB;
                     let out_mb = done.output_bytes as f64 / BYTES_PER_TARGET_MB;
-                    ui_state.set_status(format!(
-                        "Compressed clip: {:.1} MB -> {:.1} MB ({})",
-                        in_mb,
-                        out_mb,
-                        done.output_path.display()
-                    ));
+                    ui_state.set_status(if lang.is_zh() {
+                        format!(
+                            "已压缩片段：{in_mb:.1} MB -> {out_mb:.1} MB ({})",
+                            done.output_path.display()
+                        )
+                    } else {
+                        format!(
+                            "Compressed clip: {:.1} MB -> {:.1} MB ({})",
+                            in_mb,
+                            out_mb,
+                            done.output_path.display()
+                        )
+                    });
                 }
                 Err(err) => {
-                    ui_state.set_status(format!("Clip compression failed: {err}"));
+                    ui_state.set_status(if lang.is_zh() {
+                        format!("片段压缩失败：{err}")
+                    } else {
+                        format!("Clip compression failed: {err}")
+                    });
                 }
             }
             state.last_result = Some(result);
@@ -692,7 +741,7 @@ pub fn render_clip_compressor_dialog(
         && !state.source_path.trim().is_empty()
         && !state.target_path.trim().is_empty();
 
-    egui::Window::new("Compress Clip to Target Size")
+    egui::Window::new(tr(lang, "Compress Clip to Target Size"))
         .id(egui::Id::unique("robs_clip_compressor_window"))
         .open(&mut open)
         .resizable(true)
@@ -709,27 +758,27 @@ pub fn render_clip_compressor_dialog(
                 .show(ui, |ui| {
                     ui.horizontal_centered(|ui| {
                         if is_running {
-                            let cancel_btn =
-                                egui::Button::new(RichText::new("Cancel Compression").strong())
-                                    .fill(RED);
+                            let cancel_btn = egui::Button::new(
+                                RichText::new(tr(lang, "Cancel Compression")).strong(),
+                            )
+                            .fill(RED);
                             if ui.add(cancel_btn).clicked() {
                                 cancel_compress = true;
                             }
                         } else {
-                            let compress_btn = egui::Button::new(
-                                RichText::new(format!(
-                                    "Compress Under {} MB",
-                                    state.target_size_mb
-                                ))
-                                .strong(),
-                            )
-                            .fill(PRIMARY);
+                            let btn_text = if lang.is_zh() {
+                                format!("压缩至 {} MB 以下", state.target_size_mb)
+                            } else {
+                                format!("Compress Under {} MB", state.target_size_mb)
+                            };
+                            let compress_btn =
+                                egui::Button::new(RichText::new(btn_text).strong()).fill(PRIMARY);
                             if ui.add_enabled(can_compress, compress_btn).clicked() {
                                 start_compress = true;
                             }
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Close").clicked() {
+                            if ui.button(tr(lang, "Close")).clicked() {
                                 close_clicked = true;
                             }
                         });
@@ -744,9 +793,10 @@ pub fn render_clip_compressor_dialog(
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             ui.label(
-                                RichText::new(
+                                RichText::new(tr(
+                                    lang,
                                     "Shrink any recorded clip to fit strictly under a target file size (for example 10 MB or 20 MB for Discord) using GPU-accelerated H.264/AAC encoding.",
-                                )
+                                ))
                                 .color(TEXT_MUTED),
                             );
                             ui.add_space(8.0);
@@ -759,23 +809,29 @@ pub fn render_clip_compressor_dialog(
                                     .spacing([8.0, 8.0])
                                     .show(ui, |ui| {
                                         let edit_w = (ui.available_width() - 255.0).max(160.0);
-                                        ui.label("Source Clip:");
+                                        ui.label(tr(lang, "Source Clip:"));
                                         let src_changed = ui
                                             .add_enabled(
                                                 !is_running,
                                                 egui::TextEdit::singleline(&mut state.source_path)
                                                     .desired_width(edit_w)
-                                                    .hint_text("Select a recorded video clip..."),
+                                                    .hint_text(tr(
+                                                        lang,
+                                                        "Select a recorded video clip...",
+                                                    )),
                                             )
                                             .changed();
                                         ui.horizontal(|ui| {
                                             if ui
-                                                .add_enabled(!is_running, egui::Button::new("Browse..."))
+                                                .add_enabled(
+                                                    !is_running,
+                                                    egui::Button::new(tr(lang, "Browse...")),
+                                                )
                                                 .clicked()
                                             {
                                                 let rec_dir = runtime.recordings_dir();
                                                 let mut dlg = rfd::FileDialog::new().add_filter(
-                                                    "Video Clips",
+                                                    tr(lang, "Video Clips"),
                                                     &[
                                                         "mp4", "mov", "mkv", "flv", "avi", "wmv",
                                                         "webm", "ts",
@@ -799,11 +855,12 @@ pub fn render_clip_compressor_dialog(
                                             if ui
                                                 .add_enabled(
                                                     !is_running,
-                                                    egui::Button::new("Latest Clip"),
+                                                    egui::Button::new(tr(lang, "Latest Clip")),
                                                 )
-                                                .on_hover_text(
+                                                .on_hover_text(tr(
+                                                    lang,
                                                     "Select the most recent video in your recordings folder",
-                                                )
+                                                ))
                                                 .clicked()
                                             {
                                                 if let Some(latest) =
@@ -820,9 +877,10 @@ pub fn render_clip_compressor_dialog(
                                                         latest.display().to_string();
                                                     state.last_result = None;
                                                 } else {
-                                                    ui_state.set_status(
+                                                    ui_state.set_status(tr(
+                                                        lang,
                                                         "No video clips found in recordings folder",
-                                                    );
+                                                    ));
                                                 }
                                             }
                                         });
@@ -838,20 +896,26 @@ pub fn render_clip_compressor_dialog(
                                         }
                                         ui.end_row();
 
-                                        ui.label("Output MP4:");
+                                        ui.label(tr(lang, "Output MP4:"));
                                         ui.add_enabled(
                                             !is_running,
                                             egui::TextEdit::singleline(&mut state.target_path)
                                                 .desired_width(edit_w)
-                                                .hint_text("Compressed output .mp4 path..."),
+                                                .hint_text(tr(
+                                                    lang,
+                                                    "Compressed output .mp4 path...",
+                                                )),
                                         );
                                         if ui
-                                            .add_enabled(!is_running, egui::Button::new("Browse..."))
+                                            .add_enabled(
+                                                !is_running,
+                                                egui::Button::new(tr(lang, "Browse...")),
+                                            )
                                             .clicked()
                                         {
                                             let rec_dir = runtime.recordings_dir();
                                             let mut dlg = rfd::FileDialog::new()
-                                                .add_filter("MP4 Video", &["mp4"]);
+                                                .add_filter(tr(lang, "MP4 Video"), &["mp4"]);
                                             if rec_dir.is_dir() {
                                                 dlg = dlg.set_directory(&rec_dir);
                                             }
@@ -868,16 +932,19 @@ pub fn render_clip_compressor_dialog(
                             // Card 2: Target File Size & Quality Options
                             egui::Frame::group(ui.style()).show(ui, |ui| {
                                 ui.set_min_width((ui.available_width() - 2.0).max(0.0));
-                                ui.label(RichText::new("Target Size & Quality").strong());
+                                ui.label(
+                                    RichText::new(tr(lang, "Target Size & Quality")).strong(),
+                                );
                                 ui.add_space(4.0);
 
                                 let mut target_changed = false;
                                 ui.add_enabled_ui(!is_running, |ui| {
                                     ui.horizontal_wrapped(|ui| {
-                                        ui.label("Presets:");
+                                        ui.label(tr(lang, "Presets:"));
                                         for &(mb, label) in CLIP_SIZE_PRESETS_MB {
                                             let selected = state.target_size_mb == mb;
-                                            let mut btn = egui::Button::selectable(selected, label);
+                                            let mut btn =
+                                                egui::Button::selectable(selected, tr(lang, label));
                                             if selected {
                                                 btn = btn.fill(PRIMARY);
                                             }
@@ -893,7 +960,7 @@ pub fn render_clip_compressor_dialog(
                                         .num_columns(2)
                                         .spacing([12.0, 6.0])
                                         .show(ui, |ui| {
-                                            ui.label("Max Output Size:");
+                                            ui.label(tr(lang, "Max Output Size:"));
                                             let drag_resp = ui.add(
                                                 egui::DragValue::new(&mut state.target_size_mb)
                                                     .speed(1)
@@ -905,31 +972,31 @@ pub fn render_clip_compressor_dialog(
                                             }
                                             ui.end_row();
 
-                                            ui.label("Resolution Cap:");
+                                            ui.label(tr(lang, "Resolution Cap:"));
                                             egui::ComboBox::from_id_salt("clip_comp_res_cap")
-                                                .selected_text(state.resolution_cap.label())
+                                                .selected_text(tr(lang, state.resolution_cap.label()))
                                                 .width(200.0)
                                                 .show_ui(ui, |ui| {
                                                     for opt in ClipResolutionCap::ALL {
                                                         ui.selectable_value(
                                                             &mut state.resolution_cap,
                                                             opt,
-                                                            opt.label(),
+                                                            tr(lang, opt.label()),
                                                         );
                                                     }
                                                 });
                                             ui.end_row();
 
-                                            ui.label("Frame Rate Cap:");
+                                            ui.label(tr(lang, "Frame Rate Cap:"));
                                             egui::ComboBox::from_id_salt("clip_comp_fps_cap")
-                                                .selected_text(state.fps_cap.label())
+                                                .selected_text(tr(lang, state.fps_cap.label()))
                                                 .width(200.0)
                                                 .show_ui(ui, |ui| {
                                                     for opt in ClipFpsCap::ALL {
                                                         ui.selectable_value(
                                                             &mut state.fps_cap,
                                                             opt,
-                                                            opt.label(),
+                                                            tr(lang, opt.label()),
                                                         );
                                                     }
                                                 });
@@ -939,14 +1006,24 @@ pub fn render_clip_compressor_dialog(
                                     ui.add_space(4.0);
                                     ui.checkbox(
                                         &mut state.force_reencode,
-                                        "Force re-encode even if the clip is already under the target size",
+                                        tr(
+                                            lang,
+                                            "Force re-encode even if the clip is already under the target size",
+                                        ),
                                     );
                                     ui.checkbox(
                                         &mut auto_compress_replay,
-                                        format!(
-                                            "Automatically compress saved Replay Buffer clips under {} MB (optional)",
-                                            state.target_size_mb
-                                        ),
+                                        if lang.is_zh() {
+                                            format!(
+                                                "自动将保存的回放缓存片段压缩至 {} MB 以下（可选）",
+                                                state.target_size_mb
+                                            )
+                                        } else {
+                                            format!(
+                                                "Automatically compress saved Replay Buffer clips under {} MB (optional)",
+                                                state.target_size_mb
+                                            )
+                                        },
                                     );
                                 });
 
@@ -977,8 +1054,18 @@ pub fn render_clip_compressor_dialog(
                                             );
                                             let orig_mb =
                                                 probe.file_size_bytes as f64 / BYTES_PER_TARGET_MB;
-                                            ui.label(
-                                                RichText::new(format!(
+                                            let clip_summary = if lang.is_zh() {
+                                                format!(
+                                                    "片段：{:.1} MB  |  {}  |  {}x{} @ {} fps  |  音频：{}",
+                                                    orig_mb,
+                                                    format_countdown_hms(probe.duration_secs),
+                                                    probe.width,
+                                                    probe.height,
+                                                    probe.fps,
+                                                    if probe.has_audio { "有" } else { "无" }
+                                                )
+                                            } else {
+                                                format!(
                                                     "Clip: {:.1} MB  |  {}  |  {}x{} @ {} fps  |  Audio: {}",
                                                     orig_mb,
                                                     format_countdown_hms(probe.duration_secs),
@@ -986,25 +1073,43 @@ pub fn render_clip_compressor_dialog(
                                                     probe.height,
                                                     probe.fps,
                                                     if probe.has_audio { "Yes" } else { "None" }
-                                                ))
-                                                .strong(),
-                                            );
+                                                )
+                                            };
+                                            ui.label(RichText::new(clip_summary).strong());
                                             if plan.already_under_target && !state.force_reencode {
                                                 ui.label(
-                                                    RichText::new(format!(
-                                                        "Already under {} MB ({:.1} MB). Click Compress to copy directly or check 'Force re-encode'.",
-                                                        state.target_size_mb, orig_mb
-                                                    ))
+                                                    RichText::new(if lang.is_zh() {
+                                                        format!(
+                                                            "已小于 {} MB（当前 {:.1} MB）。点击压缩可直接复制，或勾选“强制重新编码”。",
+                                                            state.target_size_mb, orig_mb
+                                                        )
+                                                    } else {
+                                                        format!(
+                                                            "Already under {} MB ({:.1} MB). Click Compress to copy directly or check 'Force re-encode'.",
+                                                            state.target_size_mb, orig_mb
+                                                        )
+                                                    })
                                                     .color(GREEN),
                                                 );
                                             } else {
                                                 let audio_str = if plan.audio_bitrate_bps > 0 {
                                                     format!("{} kbps AAC", plan.audio_bitrate_bps / 1000)
                                                 } else {
-                                                    "No audio".to_owned()
+                                                    tr(lang, "No audio").to_owned()
                                                 };
-                                                ui.label(
-                                                    RichText::new(format!(
+                                                let plan_text = if lang.is_zh() {
+                                                    format!(
+                                                        "方案：{}x{} @ {} fps  |  视频：{} kbps H.264  |  音频：{}  |  目标预算：{:.1} MB",
+                                                        plan.output_width,
+                                                        plan.output_height,
+                                                        plan.output_fps,
+                                                        plan.video_bitrate_bps / 1000,
+                                                        audio_str,
+                                                        plan.effective_budget_bytes as f64
+                                                            / BYTES_PER_TARGET_MB
+                                                    )
+                                                } else {
+                                                    format!(
                                                         "Plan: {}x{} @ {} fps  |  Video: {} kbps H.264  |  Audio: {}  |  Target budget: {:.1} MB",
                                                         plan.output_width,
                                                         plan.output_height,
@@ -1013,15 +1118,21 @@ pub fn render_clip_compressor_dialog(
                                                         audio_str,
                                                         plan.effective_budget_bytes as f64
                                                             / BYTES_PER_TARGET_MB
-                                                    ))
-                                                    .color(PRIMARY_LIGHTER),
+                                                    )
+                                                };
+                                                ui.label(
+                                                    RichText::new(plan_text).color(PRIMARY_LIGHTER),
                                                 );
                                             }
                                         }
                                         Err(err) => {
                                             ui.label(
-                                                RichText::new(format!("Clip probe warning: {err}"))
-                                                    .color(YELLOW),
+                                                RichText::new(if lang.is_zh() {
+                                                    format!("片段探测警告：{err}")
+                                                } else {
+                                                    format!("Clip probe warning: {err}")
+                                                })
+                                                .color(YELLOW),
                                             );
                                         }
                                     }
@@ -1033,7 +1144,9 @@ pub fn render_clip_compressor_dialog(
                                 ui.add_space(8.0);
                                 egui::Frame::group(ui.style()).show(ui, |ui| {
                                     ui.set_min_width((ui.available_width() - 2.0).max(0.0));
-                                    ui.label(RichText::new(phase_text).strong());
+                                    ui.label(
+                                        RichText::new(tr_clip_phase(lang, phase_text)).strong(),
+                                    );
                                     ui.add_space(4.0);
                                     ui.add(
                                         egui::ProgressBar::new(*progress)
@@ -1056,8 +1169,16 @@ pub fn render_clip_compressor_dialog(
                                                 done.output_bytes as f64 / BYTES_PER_TARGET_MB;
                                             let target_mb =
                                                 done.target_bytes as f64 / BYTES_PER_TARGET_MB;
-                                            ui.label(
-                                                RichText::new(format!(
+                                            let done_text = if lang.is_zh() {
+                                                format!(
+                                                    "已压缩 {in_mb:.1} MB -> {out_mb:.1} MB（上限 {target_mb:.0} MB），后端 {} [{}x{} @ {} fps]",
+                                                    done.backend,
+                                                    done.output_dimensions.0,
+                                                    done.output_dimensions.1,
+                                                    done.output_fps
+                                                )
+                                            } else {
+                                                format!(
                                                     "Compressed {:.1} MB -> {:.1} MB (limit {:.0} MB) via {} [{}x{} @ {} fps]",
                                                     in_mb,
                                                     out_mb,
@@ -1066,20 +1187,22 @@ pub fn render_clip_compressor_dialog(
                                                     done.output_dimensions.0,
                                                     done.output_dimensions.1,
                                                     done.output_fps
-                                                ))
-                                                .color(GREEN)
-                                                .strong(),
+                                                )
+                                            };
+                                            ui.label(
+                                                RichText::new(done_text).color(GREEN).strong(),
                                             );
                                             ui.add_space(4.0);
                                             ui.horizontal(|ui| {
-                                                if ui.button("Open Folder").clicked() {
+                                                if ui.button(tr(lang, "Open Folder")).clicked() {
                                                     if let Some(parent) = done.output_path.parent()
                                                     {
                                                         open_out_folder =
                                                             Some(parent.to_path_buf());
                                                     }
                                                 }
-                                                if ui.button("Copy Output Path").clicked() {
+                                                if ui.button(tr(lang, "Copy Output Path")).clicked()
+                                                {
                                                     copy_out_path = Some(
                                                         done.output_path.display().to_string(),
                                                     );
@@ -1088,8 +1211,12 @@ pub fn render_clip_compressor_dialog(
                                         }
                                         Err(err) => {
                                             ui.label(
-                                                RichText::new(format!("Compression error: {err}"))
-                                                    .color(RED),
+                                                RichText::new(if lang.is_zh() {
+                                                    format!("压缩错误：{err}")
+                                                } else {
+                                                    format!("Compression error: {err}")
+                                                })
+                                                .color(RED),
                                             );
                                         }
                                     }
@@ -1131,7 +1258,11 @@ pub fn render_clip_compressor_dialog(
             }
             Err(err) => {
                 state.last_result = Some(Err(err.clone()));
-                ui_state.set_status(format!("Clip compression error: {err}"));
+                ui_state.set_status(if lang.is_zh() {
+                    format!("片段压缩错误：{err}")
+                } else {
+                    format!("Clip compression error: {err}")
+                });
             }
         }
     }
@@ -1141,7 +1272,7 @@ pub fn render_clip_compressor_dialog(
     }
     if let Some(path_str) = copy_out_path {
         ctx.copy_text(path_str);
-        ui_state.set_status("Compressed clip path copied to clipboard");
+        ui_state.set_status(tr(lang, "Compressed clip path copied to clipboard"));
     }
 
     if !open || close_clicked {
@@ -1166,10 +1297,11 @@ pub fn render_output_timer_dialog(
         (eng.streaming, eng.recording, eng.recording_paused)
     };
 
+    let lang = active_language(ctx);
     let mut open = ui_state.show_output_timer;
     let mut close_clicked = false;
 
-    egui::Window::new("Output Timer")
+    egui::Window::new(tr(lang, "Output Timer"))
         .id(egui::Id::unique("robs_output_timer_window"))
         .open(&mut open)
         .resizable(true)
@@ -1189,14 +1321,14 @@ pub fn render_output_timer_dialog(
                             ui_state.output_timer.stream_remaining_secs,
                             ui_state.output_timer.record_remaining_secs,
                         ) {
-                            (Some(_), Some(_)) => "Streaming & Recording timers active",
-                            (Some(_), None) => "Streaming timer active",
-                            (None, Some(_)) => "Recording timer active",
-                            (None, None) => "No active timers",
+                            (Some(_), Some(_)) => tr(lang, "Streaming & Recording timers active"),
+                            (Some(_), None) => tr(lang, "Streaming timer active"),
+                            (None, Some(_)) => tr(lang, "Recording timer active"),
+                            (None, None) => tr(lang, "No active timers"),
                         };
                         ui.label(RichText::new(summary).small().color(TEXT_MUTED));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Close").clicked() {
+                            if ui.button(tr(lang, "Close")).clicked() {
                                 close_clicked = true;
                             }
                         });
@@ -1213,7 +1345,7 @@ pub fn render_output_timer_dialog(
                             // Streaming Timer Card
                             egui::Frame::group(ui.style()).show(ui, |ui| {
                                 ui.set_min_width((ui.available_width() - 2.0).max(0.0));
-                                ui.label(RichText::new("Streaming Timer").strong());
+                                ui.label(RichText::new(tr(lang, "Streaming Timer")).strong());
                                 ui.add_space(4.0);
 
                                 let (mut sh, mut sm, mut ss) =
@@ -1222,28 +1354,28 @@ pub fn render_output_timer_dialog(
                                     ui_state.output_timer.stream_remaining_secs.is_some();
 
                                 ui.horizontal(|ui| {
-                                    ui.label("Stop streaming after:");
+                                    ui.label(tr(lang, "Stop streaming after:"));
                                     let mut edited = false;
                                     ui.add_enabled_ui(!stream_running, |ui| {
                                         edited |= ui
                                             .add(
                                                 egui::DragValue::new(&mut sh)
                                                     .range(0..=23)
-                                                    .suffix(" h"),
+                                                    .suffix(lang.pick(" h", " 时")),
                                             )
                                             .changed();
                                         edited |= ui
                                             .add(
                                                 egui::DragValue::new(&mut sm)
                                                     .range(0..=59)
-                                                    .suffix(" m"),
+                                                    .suffix(lang.pick(" m", " 分")),
                                             )
                                             .changed();
                                         edited |= ui
                                             .add(
                                                 egui::DragValue::new(&mut ss)
                                                     .range(0..=59)
-                                                    .suffix(" s"),
+                                                    .suffix(lang.pick(" s", " 秒")),
                                             )
                                             .changed();
                                     });
@@ -1257,21 +1389,23 @@ pub fn render_output_timer_dialog(
                                         |ui| {
                                             if stream_running {
                                                 let stop_btn = egui::Button::new(
-                                                    RichText::new("Stop").strong(),
+                                                    RichText::new(tr(lang, "Stop")).strong(),
                                                 )
                                                 .fill(RED);
                                                 if ui.add(stop_btn).clicked() {
                                                     ui_state.output_timer.stream_remaining_secs =
                                                         None;
                                                     ui_state.output_timer.stream_enabled = false;
-                                                    ui_state
-                                                        .set_status("Streaming output timer stopped");
+                                                    ui_state.set_status(tr(
+                                                        lang,
+                                                        "Streaming output timer stopped",
+                                                    ));
                                                 }
                                             } else {
                                                 let can_start =
                                                     ui_state.output_timer.stream_secs > 0;
                                                 let start_btn = egui::Button::new(
-                                                    RichText::new("Start").strong(),
+                                                    RichText::new(tr(lang, "Start")).strong(),
                                                 )
                                                 .fill(PRIMARY);
                                                 if ui
@@ -1283,8 +1417,10 @@ pub fn render_output_timer_dialog(
                                                         Some(f64::from(
                                                             ui_state.output_timer.stream_secs,
                                                         ));
-                                                    ui_state
-                                                        .set_status("Streaming output timer started");
+                                                    ui_state.set_status(tr(
+                                                        lang,
+                                                        "Streaming output timer started",
+                                                    ));
                                                 }
                                             }
                                         },
@@ -1294,7 +1430,7 @@ pub fn render_output_timer_dialog(
                                 if ui
                                     .checkbox(
                                         &mut ui_state.output_timer.auto_start_stream,
-                                        "Enable streaming timer every time",
+                                        tr(lang, "Enable streaming timer every time"),
                                     )
                                     .changed()
                                     && ui_state.output_timer.auto_start_stream
@@ -1307,19 +1443,23 @@ pub fn render_output_timer_dialog(
                                         let suffix = if is_streaming {
                                             ""
                                         } else {
-                                            " (waiting for stream)"
+                                            lang.pick(" (waiting for stream)", "（等待直播开始）")
                                         };
-                                        RichText::new(format!(
-                                            "Time remaining: {}{}",
-                                            format_countdown_hms(rem),
-                                            suffix
-                                        ))
+                                        let hms = format_countdown_hms(rem);
+                                        RichText::new(if lang.is_zh() {
+                                            format!("剩余时间：{hms}{suffix}")
+                                        } else {
+                                            format!("Time remaining: {hms}{suffix}")
+                                        })
                                         .monospace()
                                         .color(PRIMARY_LIGHTER)
                                     }
-                                    None => RichText::new("Streaming timer: 00:00:00")
-                                        .monospace()
-                                        .color(TEXT_MUTED),
+                                    None => RichText::new(lang.pick(
+                                        "Streaming timer: 00:00:00",
+                                        "直播定时器：00:00:00",
+                                    ))
+                                    .monospace()
+                                    .color(TEXT_MUTED),
                                 };
                                 ui.label(readout);
                             });
@@ -1329,7 +1469,7 @@ pub fn render_output_timer_dialog(
                             // Recording Timer Card
                             egui::Frame::group(ui.style()).show(ui, |ui| {
                                 ui.set_min_width((ui.available_width() - 2.0).max(0.0));
-                                ui.label(RichText::new("Recording Timer").strong());
+                                ui.label(RichText::new(tr(lang, "Recording Timer")).strong());
                                 ui.add_space(4.0);
 
                                 let (mut rh, mut rm, mut rs) =
@@ -1338,28 +1478,28 @@ pub fn render_output_timer_dialog(
                                     ui_state.output_timer.record_remaining_secs.is_some();
 
                                 ui.horizontal(|ui| {
-                                    ui.label("Stop recording after:");
+                                    ui.label(tr(lang, "Stop recording after:"));
                                     let mut edited = false;
                                     ui.add_enabled_ui(!record_running, |ui| {
                                         edited |= ui
                                             .add(
                                                 egui::DragValue::new(&mut rh)
                                                     .range(0..=23)
-                                                    .suffix(" h"),
+                                                    .suffix(lang.pick(" h", " 时")),
                                             )
                                             .changed();
                                         edited |= ui
                                             .add(
                                                 egui::DragValue::new(&mut rm)
                                                     .range(0..=59)
-                                                    .suffix(" m"),
+                                                    .suffix(lang.pick(" m", " 分")),
                                             )
                                             .changed();
                                         edited |= ui
                                             .add(
                                                 egui::DragValue::new(&mut rs)
                                                     .range(0..=59)
-                                                    .suffix(" s"),
+                                                    .suffix(lang.pick(" s", " 秒")),
                                             )
                                             .changed();
                                     });
@@ -1373,21 +1513,23 @@ pub fn render_output_timer_dialog(
                                         |ui| {
                                             if record_running {
                                                 let stop_btn = egui::Button::new(
-                                                    RichText::new("Stop").strong(),
+                                                    RichText::new(tr(lang, "Stop")).strong(),
                                                 )
                                                 .fill(RED);
                                                 if ui.add(stop_btn).clicked() {
                                                     ui_state.output_timer.record_remaining_secs =
                                                         None;
                                                     ui_state.output_timer.record_enabled = false;
-                                                    ui_state
-                                                        .set_status("Recording output timer stopped");
+                                                    ui_state.set_status(tr(
+                                                        lang,
+                                                        "Recording output timer stopped",
+                                                    ));
                                                 }
                                             } else {
                                                 let can_start =
                                                     ui_state.output_timer.record_secs > 0;
                                                 let start_btn = egui::Button::new(
-                                                    RichText::new("Start").strong(),
+                                                    RichText::new(tr(lang, "Start")).strong(),
                                                 )
                                                 .fill(PRIMARY);
                                                 if ui
@@ -1399,8 +1541,10 @@ pub fn render_output_timer_dialog(
                                                         Some(f64::from(
                                                             ui_state.output_timer.record_secs,
                                                         ));
-                                                    ui_state
-                                                        .set_status("Recording output timer started");
+                                                    ui_state.set_status(tr(
+                                                        lang,
+                                                        "Recording output timer started",
+                                                    ));
                                                 }
                                             }
                                         },
@@ -1410,7 +1554,7 @@ pub fn render_output_timer_dialog(
                                 if ui
                                     .checkbox(
                                         &mut ui_state.output_timer.auto_start_record,
-                                        "Enable recording timer every time",
+                                        tr(lang, "Enable recording timer every time"),
                                     )
                                     .changed()
                                     && ui_state.output_timer.auto_start_record
@@ -1420,31 +1564,38 @@ pub fn render_output_timer_dialog(
 
                                 ui.checkbox(
                                     &mut ui_state.output_timer.pause_with_record,
-                                    "Pause timer when recording is paused",
+                                    tr(lang, "Pause timer when recording is paused"),
                                 );
 
                                 let readout = match ui_state.output_timer.record_remaining_secs {
                                     Some(rem) => {
                                         let (suffix, color) = if !is_recording {
-                                            (" (waiting for recording)", YELLOW)
+                                            (
+                                                lang.pick(" (waiting for recording)", "（等待录制开始）"),
+                                                YELLOW,
+                                            )
                                         } else if is_rec_paused
                                             && ui_state.output_timer.pause_with_record
                                         {
-                                            (" (Paused)", YELLOW)
+                                            (lang.pick(" (Paused)", "（已暂停）"), YELLOW)
                                         } else {
                                             ("", RED)
                                         };
-                                        RichText::new(format!(
-                                            "Time remaining: {}{}",
-                                            format_countdown_hms(rem),
-                                            suffix
-                                        ))
+                                        let hms = format_countdown_hms(rem);
+                                        RichText::new(if lang.is_zh() {
+                                            format!("剩余时间：{hms}{suffix}")
+                                        } else {
+                                            format!("Time remaining: {hms}{suffix}")
+                                        })
                                         .monospace()
                                         .color(color)
                                     }
-                                    None => RichText::new("Recording timer: 00:00:00")
-                                        .monospace()
-                                        .color(TEXT_MUTED),
+                                    None => RichText::new(lang.pick(
+                                        "Recording timer: 00:00:00",
+                                        "录制定时器：00:00:00",
+                                    ))
+                                    .monospace()
+                                    .color(TEXT_MUTED),
                                 };
                                 ui.label(readout);
                             });
@@ -1481,13 +1632,14 @@ pub fn render_auto_config_dialog(
         wizard.initialized = true;
     }
 
+    let lang = active_language(ctx);
     let recommendation = compute_auto_config_recommendation(&wizard);
 
     let mut open = ui_state.show_auto_config;
     let mut cancel_clicked = false;
     let mut apply_clicked = false;
 
-    egui::Window::new("Auto-Configuration Wizard")
+    egui::Window::new(tr(lang, "Auto-Configuration Wizard"))
         .id(egui::Id::unique("robs_auto_config_window"))
         .open(&mut open)
         .resizable(true)
@@ -1504,29 +1656,35 @@ pub fn render_auto_config_dialog(
                 .show(ui, |ui| {
                     ui.horizontal_centered(|ui| {
                         ui.label(
-                            RichText::new(format!("Step {} of 3", wizard.step + 1))
-                                .small()
-                                .color(TEXT_MUTED),
+                            RichText::new(if lang.is_zh() {
+                                format!("第 {} 步，共 3 步", wizard.step + 1)
+                            } else {
+                                format!("Step {} of 3", wizard.step + 1)
+                            })
+                            .small()
+                            .color(TEXT_MUTED),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Cancel").clicked() {
+                            if ui.button(tr(lang, "Cancel")).clicked() {
                                 cancel_clicked = true;
                             }
                             if wizard.step < 2 {
                                 let next_btn =
-                                    egui::Button::new(RichText::new("Next").strong()).fill(PRIMARY);
+                                    egui::Button::new(RichText::new(tr(lang, "Next")).strong())
+                                        .fill(PRIMARY);
                                 if ui.add(next_btn).clicked() {
                                     wizard.step = (wizard.step + 1).min(2);
                                 }
                             } else {
-                                let apply_btn =
-                                    egui::Button::new(RichText::new("Apply Settings").strong())
-                                        .fill(PRIMARY);
+                                let apply_btn = egui::Button::new(
+                                    RichText::new(tr(lang, "Apply Settings")).strong(),
+                                )
+                                .fill(PRIMARY);
                                 if ui.add(apply_btn).clicked() {
                                     apply_clicked = true;
                                 }
                             }
-                            if wizard.step > 0 && ui.button("Back").clicked() {
+                            if wizard.step > 0 && ui.button(tr(lang, "Back")).clicked() {
                                 wizard.step = wizard.step.saturating_sub(1);
                             }
                         });
@@ -1541,12 +1699,13 @@ pub fn render_auto_config_dialog(
                         .auto_shrink([false, false])
                         .show(ui, |ui| match wizard.step {
                             0 => {
-                                ui.label(RichText::new("Usage Information").heading());
+                                ui.label(RichText::new(tr(lang, "Usage Information")).heading());
                                 ui.add_space(4.0);
                                 ui.label(
-                                    RichText::new(
+                                    RichText::new(tr(
+                                        lang,
                                         "Specify what you want to use ROBS Studio for. You can always adjust individual settings later in Settings.",
-                                    )
+                                    ))
                                     .color(TEXT_MUTED),
                                 );
                                 ui.add_space(10.0);
@@ -1556,29 +1715,33 @@ pub fn render_auto_config_dialog(
                                     ui.radio_value(
                                         &mut wizard.goal,
                                         AutoConfigGoal::Streaming,
-                                        "Optimize for streaming, recording is secondary",
+                                        tr(lang, "Optimize for streaming, recording is secondary"),
                                     );
                                     ui.add_space(6.0);
                                     ui.radio_value(
                                         &mut wizard.goal,
                                         AutoConfigGoal::Recording,
-                                        "Optimize just for recording, I will not be streaming",
+                                        tr(
+                                            lang,
+                                            "Optimize just for recording, I will not be streaming",
+                                        ),
                                     );
                                     ui.add_space(6.0);
                                     ui.radio_value(
                                         &mut wizard.goal,
                                         AutoConfigGoal::VirtualCam,
-                                        "I will only be using the virtual camera",
+                                        tr(lang, "I will only be using the virtual camera"),
                                     );
                                 });
                             }
                             1 => {
-                                ui.label(RichText::new("Video Settings").heading());
+                                ui.label(RichText::new(tr(lang, "Video Settings")).heading());
                                 ui.add_space(4.0);
                                 ui.label(
-                                    RichText::new(
+                                    RichText::new(tr(
+                                        lang,
                                         "Choose your base canvas resolution, target frame rate, and preferred encoder profile.",
-                                    )
+                                    ))
                                     .color(TEXT_MUTED),
                                 );
                                 ui.add_space(10.0);
@@ -1589,7 +1752,7 @@ pub fn render_auto_config_dialog(
                                         .num_columns(2)
                                         .spacing([12.0, 8.0])
                                         .show(ui, |ui| {
-                                            ui.label("Base (Canvas) Resolution:");
+                                            ui.label(tr(lang, "Base (Canvas) Resolution:"));
                                             let res_label =
                                                 format!("{}x{}", wizard.base_width, wizard.base_height);
                                             egui::ComboBox::from_id_salt("auto_cfg_base_res")
@@ -1617,10 +1780,10 @@ pub fn render_auto_config_dialog(
                                                 });
                                             ui.end_row();
 
-                                            ui.label("FPS:");
+                                            ui.label(tr(lang, "FPS:"));
                                             let fps_label = match wizard.fps_pref {
                                                 AutoConfigFpsPref::Prefer60 => {
-                                                    "Either 60 or 30, prefer 60"
+                                                    tr(lang, "Either 60 or 30, prefer 60")
                                                 }
                                                 AutoConfigFpsPref::Fixed60 => "60",
                                                 AutoConfigFpsPref::Fixed30 => "30",
@@ -1632,7 +1795,7 @@ pub fn render_auto_config_dialog(
                                                     ui.selectable_value(
                                                         &mut wizard.fps_pref,
                                                         AutoConfigFpsPref::Prefer60,
-                                                        "Either 60 or 30, prefer 60",
+                                                        tr(lang, "Either 60 or 30, prefer 60"),
                                                     );
                                                     ui.selectable_value(
                                                         &mut wizard.fps_pref,
@@ -1648,7 +1811,7 @@ pub fn render_auto_config_dialog(
                                             ui.end_row();
 
                                             if wizard.goal == AutoConfigGoal::Streaming {
-                                                ui.label("Target Bitrate (kbps):");
+                                                ui.label(tr(lang, "Target Bitrate (kbps):"));
                                                 ui.add(
                                                     egui::DragValue::new(
                                                         &mut wizard.target_bitrate_kbps,
@@ -1660,22 +1823,23 @@ pub fn render_auto_config_dialog(
                                                 ui.end_row();
                                             }
 
-                                            ui.label("Encoder Preference:");
+                                            ui.label(tr(lang, "Encoder Preference:"));
                                             ui.checkbox(
                                                 &mut wizard.prefer_hardware_encoder,
-                                                "Prefer hardware encoding (NVENC / GPU)",
+                                                tr(lang, "Prefer hardware encoding (NVENC / GPU)"),
                                             );
                                             ui.end_row();
                                         });
                                 });
                             }
                             _ => {
-                                ui.label(RichText::new("Final Results").heading());
+                                ui.label(RichText::new(tr(lang, "Final Results")).heading());
                                 ui.add_space(4.0);
                                 ui.label(
-                                    RichText::new(
+                                    RichText::new(tr(
+                                        lang,
                                         "ROBS Studio has calculated the following recommended profile settings. Click Apply Settings to save them.",
-                                    )
+                                    ))
                                     .color(TEXT_MUTED),
                                 );
                                 ui.add_space(10.0);
@@ -1687,18 +1851,26 @@ pub fn render_auto_config_dialog(
                                         .striped(true)
                                         .spacing([16.0, 6.0])
                                         .show(ui, |ui| {
-                                            ui.label("Video Encoder:");
+                                            ui.label(tr(lang, "Video Encoder:"));
                                             ui.label(
-                                                RichText::new(format!(
-                                                    "{} (preset: {})",
-                                                    recommendation.video_encoder,
-                                                    recommendation.encoder_preset
-                                                ))
+                                                RichText::new(if lang.is_zh() {
+                                                    format!(
+                                                        "{}（预设：{}）",
+                                                        recommendation.video_encoder,
+                                                        recommendation.encoder_preset
+                                                    )
+                                                } else {
+                                                    format!(
+                                                        "{} (preset: {})",
+                                                        recommendation.video_encoder,
+                                                        recommendation.encoder_preset
+                                                    )
+                                                })
                                                 .strong(),
                                             );
                                             ui.end_row();
 
-                                            ui.label("Video Bitrate:");
+                                            ui.label(tr(lang, "Video Bitrate:"));
                                             ui.label(
                                                 RichText::new(format!(
                                                     "{} kbps",
@@ -1708,14 +1880,14 @@ pub fn render_auto_config_dialog(
                                             );
                                             ui.end_row();
 
-                                            ui.label("Audio Bitrate:");
+                                            ui.label(tr(lang, "Audio Bitrate:"));
                                             ui.label(format!(
                                                 "{} kbps",
                                                 recommendation.audio_bitrate_kbps
                                             ));
                                             ui.end_row();
 
-                                            ui.label("Base (Canvas) Resolution:");
+                                            ui.label(tr(lang, "Base (Canvas) Resolution:"));
                                             ui.label(format!(
                                                 "{}x{}",
                                                 recommendation.base_width,
@@ -1723,7 +1895,7 @@ pub fn render_auto_config_dialog(
                                             ));
                                             ui.end_row();
 
-                                            ui.label("Output (Scaled) Resolution:");
+                                            ui.label(tr(lang, "Output (Scaled) Resolution:"));
                                             ui.label(
                                                 RichText::new(format!(
                                                     "{}x{}",
@@ -1734,7 +1906,7 @@ pub fn render_auto_config_dialog(
                                             );
                                             ui.end_row();
 
-                                            ui.label("FPS:");
+                                            ui.label(tr(lang, "FPS:"));
                                             ui.label(
                                                 RichText::new(format!(
                                                     "{} fps",
@@ -1744,11 +1916,11 @@ pub fn render_auto_config_dialog(
                                             );
                                             ui.end_row();
 
-                                            ui.label("Recording Quality:");
-                                            ui.label(recommendation.recording_quality);
+                                            ui.label(tr(lang, "Recording Quality:"));
+                                            ui.label(tr(lang, recommendation.recording_quality));
                                             ui.end_row();
 
-                                            ui.label("Recording Format:");
+                                            ui.label(tr(lang, "Recording Format:"));
                                             ui.label(recommendation.recording_format);
                                             ui.end_row();
                                         });
@@ -1764,14 +1936,25 @@ pub fn render_auto_config_dialog(
             apply_auto_config_to_profile(&mut eng.profile, &recommendation);
         }
         let _ = runtime.save_all();
-        ui_state.set_status(format!(
-            "Auto-Configuration applied: {}x{} @ {} fps, {} kbps ({})",
-            recommendation.output_width,
-            recommendation.output_height,
-            recommendation.fps_num,
-            recommendation.video_bitrate_kbps,
-            recommendation.video_encoder
-        ));
+        ui_state.set_status(if lang.is_zh() {
+            format!(
+                "已应用自动配置：{}x{} @ {} fps，{} kbps ({})",
+                recommendation.output_width,
+                recommendation.output_height,
+                recommendation.fps_num,
+                recommendation.video_bitrate_kbps,
+                recommendation.video_encoder
+            )
+        } else {
+            format!(
+                "Auto-Configuration applied: {}x{} @ {} fps, {} kbps ({})",
+                recommendation.output_width,
+                recommendation.output_height,
+                recommendation.fps_num,
+                recommendation.video_bitrate_kbps,
+                recommendation.video_encoder
+            )
+        });
         ui_state.show_auto_config = false;
         wizard = AutoConfigWizardState::default();
     } else if !open || cancel_clicked {
@@ -1814,10 +1997,11 @@ pub fn render_scene_switcher_dialog(
         }
     }
 
+    let lang = active_language(ctx);
     let mut open = ui_state.show_scene_switcher;
     let mut close_clicked = false;
 
-    egui::Window::new("Automatic Scene Switcher")
+    egui::Window::new(tr(lang, "Automatic Scene Switcher"))
         .id(egui::Id::unique("robs_scene_switcher_window"))
         .open(&mut open)
         .resizable(true)
@@ -1835,28 +2019,29 @@ pub fn render_scene_switcher_dialog(
                     ui.horizontal_centered(|ui| {
                         let is_active = ui_state.scene_switcher.active;
                         let toggle_btn = if is_active {
-                            egui::Button::new(RichText::new("Stop").strong()).fill(RED)
+                            egui::Button::new(RichText::new(tr(lang, "Stop")).strong()).fill(RED)
                         } else {
-                            egui::Button::new(RichText::new("Start").strong()).fill(PRIMARY)
+                            egui::Button::new(RichText::new(tr(lang, "Start")).strong())
+                                .fill(PRIMARY)
                         };
                         if ui.add(toggle_btn).clicked() {
                             ui_state.scene_switcher.active = !is_active;
                             ui_state.scene_switcher.poll_accum_secs = 0.0;
                             ui_state.set_status(if ui_state.scene_switcher.active {
-                                "Automatic Scene Switcher started"
+                                tr(lang, "Automatic Scene Switcher started")
                             } else {
-                                "Automatic Scene Switcher stopped"
+                                tr(lang, "Automatic Scene Switcher stopped")
                             });
                         }
                         let (status_text, status_color) = if ui_state.scene_switcher.active {
-                            ("Active", GREEN)
+                            (tr(lang, "Active"), GREEN)
                         } else {
-                            ("Inactive", TEXT_MUTED)
+                            (tr(lang, "Inactive"), TEXT_MUTED)
                         };
                         ui.label(RichText::new(status_text).strong().color(status_color));
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Close").clicked() {
+                            if ui.button(tr(lang, "Close")).clicked() {
                                 close_clicked = true;
                             }
                         });
@@ -1874,10 +2059,12 @@ pub fn render_scene_switcher_dialog(
                             egui::Frame::group(ui.style()).show(ui, |ui| {
                                 ui.set_min_width((ui.available_width() - 2.0).max(0.0));
                                 ui.horizontal(|ui| {
-                                    ui.label(RichText::new("Active Window Match:").strong());
+                                    ui.label(
+                                        RichText::new(tr(lang, "Active Window Match:")).strong(),
+                                    );
                                     let title = if ui_state.scene_switcher.last_matched_title.is_empty()
                                     {
-                                        "(waiting for active window)"
+                                        tr(lang, "(waiting for active window)")
                                     } else {
                                         ui_state.scene_switcher.last_matched_title.as_str()
                                     };
@@ -1890,26 +2077,28 @@ pub fn render_scene_switcher_dialog(
                             // Add Rule bar
                             egui::Frame::group(ui.style()).show(ui, |ui| {
                                 ui.set_min_width((ui.available_width() - 2.0).max(0.0));
-                                ui.label(RichText::new("Add Window Match Rule").strong());
+                                ui.label(
+                                    RichText::new(tr(lang, "Add Window Match Rule")).strong(),
+                                );
                                 ui.add_space(4.0);
 
                                 ui.horizontal(|ui| {
                                     ui.add(
                                         egui::TextEdit::singleline(&mut draft.pattern)
                                             .desired_width(210.0)
-                                            .hint_text("Window title substring..."),
+                                            .hint_text(tr(lang, "Window title substring...")),
                                     );
 
                                     // Quick-pick running window title
                                     egui::ComboBox::from_id_salt("auto_sw_pick_win")
-                                        .selected_text("Pick Window")
+                                        .selected_text(tr(lang, "Pick Window"))
                                         .width(105.0)
                                         .show_ui(ui, |ui| {
                                             let windows =
                                                 runtime.list_capture_targets(CaptureKind::Window);
                                             if windows.is_empty() {
                                                 ui.label(
-                                                    RichText::new("No windows detected")
+                                                    RichText::new(tr(lang, "No windows detected"))
                                                         .color(TEXT_MUTED),
                                                 );
                                             } else {
@@ -1926,7 +2115,7 @@ pub fn render_scene_switcher_dialog(
 
                                     egui::ComboBox::from_id_salt("auto_sw_target_scene")
                                         .selected_text(if draft.target_scene.is_empty() {
-                                            "(Scene)"
+                                            tr(lang, "(Scene)")
                                         } else {
                                             draft.target_scene.as_str()
                                         })
@@ -1944,7 +2133,7 @@ pub fn render_scene_switcher_dialog(
                                     let can_add = !draft.pattern.trim().is_empty()
                                         && !draft.target_scene.is_empty();
                                     if ui
-                                        .add_enabled(can_add, egui::Button::new("Add"))
+                                        .add_enabled(can_add, egui::Button::new(tr(lang, "Add")))
                                         .clicked()
                                     {
                                         ui_state.scene_switcher.rules.push((
@@ -1962,19 +2151,24 @@ pub fn render_scene_switcher_dialog(
                             egui::Frame::group(ui.style()).show(ui, |ui| {
                                 ui.set_min_width((ui.available_width() - 2.0).max(0.0));
                                 ui.label(
-                                    RichText::new(format!(
-                                        "Rules ({})",
-                                        ui_state.scene_switcher.rules.len()
-                                    ))
+                                    RichText::new(if lang.is_zh() {
+                                        format!("规则 ({})", ui_state.scene_switcher.rules.len())
+                                    } else {
+                                        format!(
+                                            "Rules ({})",
+                                            ui_state.scene_switcher.rules.len()
+                                        )
+                                    })
                                     .strong(),
                                 );
                                 ui.add_space(4.0);
 
                                 if ui_state.scene_switcher.rules.is_empty() {
                                     ui.label(
-                                        RichText::new(
+                                        RichText::new(tr(
+                                            lang,
                                             "No rules configured. Add a window title pattern and target scene above.",
-                                        )
+                                        ))
                                         .color(TEXT_MUTED),
                                     );
                                 } else {
@@ -1984,8 +2178,13 @@ pub fn render_scene_switcher_dialog(
                                         .striped(true)
                                         .spacing([12.0, 4.0])
                                         .show(ui, |ui| {
-                                            ui.label(RichText::new("Window Title Pattern").strong());
-                                            ui.label(RichText::new("Target Scene").strong());
+                                            ui.label(
+                                                RichText::new(tr(lang, "Window Title Pattern"))
+                                                    .strong(),
+                                            );
+                                            ui.label(
+                                                RichText::new(tr(lang, "Target Scene")).strong(),
+                                            );
                                             ui.label("");
                                             ui.end_row();
 
@@ -2001,7 +2200,7 @@ pub fn render_scene_switcher_dialog(
                                                     Vec2::splat(20.0),
                                                     Icon::Trash,
                                                     TEXT_MUTED,
-                                                    "Remove rule",
+                                                    tr(lang, "Remove rule"),
                                                 )
                                                 .clicked()
                                                 {
@@ -2025,12 +2224,12 @@ pub fn render_scene_switcher_dialog(
                                     .num_columns(2)
                                     .spacing([12.0, 6.0])
                                     .show(ui, |ui| {
-                                        ui.label("When no window matches:");
+                                        ui.label(tr(lang, "When no window matches:"));
                                         let current_default = ui_state
                                             .scene_switcher
                                             .default_scene
                                             .as_deref()
-                                            .unwrap_or("Do not switch");
+                                            .unwrap_or(tr(lang, "Do not switch"));
                                         egui::ComboBox::from_id_salt("auto_sw_default_scene")
                                             .selected_text(current_default)
                                             .width(200.0)
@@ -2041,7 +2240,7 @@ pub fn render_scene_switcher_dialog(
                                                             .scene_switcher
                                                             .default_scene
                                                             .is_none(),
-                                                        "Do not switch",
+                                                        tr(lang, "Do not switch"),
                                                     )
                                                     .clicked()
                                                 {
@@ -2062,7 +2261,7 @@ pub fn render_scene_switcher_dialog(
                                             });
                                         ui.end_row();
 
-                                        ui.label("Check active window every:");
+                                        ui.label(tr(lang, "Check active window every:"));
                                         ui.add(
                                             egui::DragValue::new(
                                                 &mut ui_state.scene_switcher.check_interval_ms,
@@ -2112,12 +2311,13 @@ pub fn render_missing_files_dialog(
         cache.scanned = true;
     }
 
+    let lang = active_language(ctx);
     let mut open = ui_state.show_missing_files;
     let mut close_clicked = false;
     let mut rescan_requested = false;
     let mut replace_request: Option<(String, String, String, PathBuf)> = None;
 
-    egui::Window::new("Missing Files")
+    egui::Window::new(tr(lang, "Missing Files"))
         .id(egui::Id::unique("robs_missing_files_window"))
         .open(&mut open)
         .resizable(true)
@@ -2133,20 +2333,24 @@ pub fn render_missing_files_dialog(
                 .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(8, 6)))
                 .show(ui, |ui| {
                     ui.horizontal_centered(|ui| {
-                        if ui.button("Rescan").clicked() {
+                        if ui.button(tr(lang, "Rescan")).clicked() {
                             rescan_requested = true;
                         }
                         ui.label(
-                            RichText::new(format!("{} missing file(s)", cache.entries.len()))
-                                .small()
-                                .color(if cache.entries.is_empty() {
-                                    GREEN
-                                } else {
-                                    YELLOW
-                                }),
+                            RichText::new(if lang.is_zh() {
+                                format!("{} 个丢失的文件", cache.entries.len())
+                            } else {
+                                format!("{} missing file(s)", cache.entries.len())
+                            })
+                            .small()
+                            .color(if cache.entries.is_empty() {
+                                GREEN
+                            } else {
+                                YELLOW
+                            }),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Close").clicked() {
+                            if ui.button(tr(lang, "Close")).clicked() {
                                 close_clicked = true;
                             }
                         });
@@ -2164,17 +2368,19 @@ pub fn render_missing_files_dialog(
                                 egui::Frame::group(ui.style()).show(ui, |ui| {
                                     ui.set_min_width((ui.available_width() - 2.0).max(0.0));
                                     ui.label(
-                                        RichText::new(
+                                        RichText::new(tr(
+                                            lang,
                                             "All referenced media, image, slideshow, and text files exist on disk.",
-                                        )
+                                        ))
                                         .color(GREEN),
                                     );
                                 });
                             } else {
                                 ui.label(
-                                    RichText::new(
+                                    RichText::new(tr(
+                                        lang,
                                         "The following source files could not be found. Click Browse... on any row to relink the file.",
-                                    )
+                                    ))
                                     .color(TEXT_MUTED),
                                 );
                                 ui.add_space(6.0);
@@ -2184,10 +2390,12 @@ pub fn render_missing_files_dialog(
                                     .striped(true)
                                     .spacing([10.0, 6.0])
                                     .show(ui, |ui| {
-                                        ui.label(RichText::new("Source").strong());
-                                        ui.label(RichText::new("Property").strong());
-                                        ui.label(RichText::new("Missing File Path").strong());
-                                        ui.label(RichText::new("Action").strong());
+                                        ui.label(RichText::new(tr(lang, "Source")).strong());
+                                        ui.label(RichText::new(tr(lang, "Property")).strong());
+                                        ui.label(
+                                            RichText::new(tr(lang, "Missing File Path")).strong(),
+                                        );
+                                        ui.label(RichText::new(tr(lang, "Action")).strong());
                                         ui.end_row();
 
                                         for (src_name, prop_or_type, missing_path) in &cache.entries
@@ -2201,7 +2409,7 @@ pub fn render_missing_files_dialog(
                                                     .monospace()
                                                     .color(YELLOW),
                                             );
-                                            if ui.button("Browse...").clicked() {
+                                            if ui.button(tr(lang, "Browse...")).clicked() {
                                                 if let Some(new_path) =
                                                     rfd::FileDialog::new().pick_file()
                                                 {
@@ -2226,10 +2434,11 @@ pub fn render_missing_files_dialog(
             relink_missing_file_on_source(runtime, &src_name, &prop_or_type, &old_path, &new_path)
         {
             runtime.sync_source_settings(updated_id);
-            ui_state.set_status(format!(
-                "Relinked '{src_name}' to {}",
-                new_path.display()
-            ));
+            ui_state.set_status(if lang.is_zh() {
+                format!("已将“{src_name}”重新链接至 {}", new_path.display())
+            } else {
+                format!("Relinked '{src_name}' to {}", new_path.display())
+            });
             rescan_requested = true;
         }
     }
@@ -2324,6 +2533,7 @@ pub fn render_multiview_dialog(
         is_preview: bool,
     }
 
+    let lang = active_language(ctx);
     let (
         studio_mode,
         preview_name,
@@ -2338,11 +2548,11 @@ pub fn render_multiview_dialog(
         let prev_name = prev_id
             .and_then(|id| eng.get_scene(id))
             .map(|s| s.name.clone())
-            .unwrap_or_else(|| "None".to_owned());
+            .unwrap_or_else(|| tr(lang, "None").to_owned());
         let prog_name = prog_id
             .and_then(|id| eng.get_scene(id))
             .map(|s| s.name.clone())
-            .unwrap_or_else(|| "None".to_owned());
+            .unwrap_or_else(|| tr(lang, "None").to_owned());
         let tiles: Vec<SceneTile> = eng
             .collection
             .scenes
@@ -2369,7 +2579,7 @@ pub fn render_multiview_dialog(
     let mut close_clicked = false;
     let mut clicked_scene: Option<(SceneId, String, bool)> = None;
 
-    egui::Window::new("Multiview (Windowed)")
+    egui::Window::new(tr(lang, "Multiview (Windowed)"))
         .id(egui::Id::unique("robs_multiview_window"))
         .open(&mut open)
         .resizable(true)
@@ -2386,13 +2596,16 @@ pub fn render_multiview_dialog(
                 .show(ui, |ui| {
                     ui.horizontal_centered(|ui| {
                         let hint = if studio_mode {
-                            "Studio Mode: Click to load Preview, double-click to transition to Program"
+                            tr(
+                                lang,
+                                "Studio Mode: Click to load Preview, double-click to transition to Program",
+                            )
                         } else {
-                            "Click any scene tile to switch live Program scene"
+                            tr(lang, "Click any scene tile to switch live Program scene")
                         };
                         ui.label(RichText::new(hint).small().color(TEXT_MUTED));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Close").clicked() {
+                            if ui.button(tr(lang, "Close")).clicked() {
                                 close_clicked = true;
                             }
                         });
@@ -2412,20 +2625,30 @@ pub fn render_multiview_dialog(
                             let pane_h = (pane_w * 9.0 / 16.0).clamp(110.0, 260.0);
 
                             // Top Preview & Program monitors
+                            let prev_label = if lang.is_zh() {
+                                format!("预览：{preview_name}")
+                            } else {
+                                format!("Preview: {preview_name}")
+                            };
+                            let prog_label = if lang.is_zh() {
+                                format!("节目：{program_name}")
+                            } else {
+                                format!("Program: {program_name}")
+                            };
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = pane_gap;
                                 paint_multiview_monitor(
                                     ui,
                                     Vec2::new(pane_w, pane_h),
                                     preview_tex,
-                                    &format!("Preview: {preview_name}"),
+                                    &prev_label,
                                     GREEN,
                                 );
                                 paint_multiview_monitor(
                                     ui,
                                     Vec2::new(pane_w, pane_h),
                                     program_tex,
-                                    &format!("Program: {program_name}"),
+                                    &prog_label,
                                     RED,
                                 );
                             });
@@ -2476,9 +2699,19 @@ pub fn render_multiview_dialog(
 
                                         // Status badge in top-right corner
                                         if tile.is_program {
-                                            paint_multiview_badge(painter, rect, "LIVE", RED);
+                                            paint_multiview_badge(
+                                                painter,
+                                                rect,
+                                                tr(lang, "LIVE"),
+                                                RED,
+                                            );
                                         } else if tile.is_preview && studio_mode {
-                                            paint_multiview_badge(painter, rect, "PVW", GREEN);
+                                            paint_multiview_badge(
+                                                painter,
+                                                rect,
+                                                tr(lang, "PVW"),
+                                                GREEN,
+                                            );
                                         }
 
                                         // Scene title and item count centered
@@ -2489,9 +2722,9 @@ pub fn render_multiview_dialog(
                                             egui::FontId::proportional(13.0),
                                             TEXT,
                                         );
-                                        painter.text(
-                                            rect.center() + Vec2::new(0.0, 12.0),
-                                            egui::Align2::CENTER_CENTER,
+                                        let count_text = if lang.is_zh() {
+                                            format!("{} 个来源", tile.item_count)
+                                        } else {
                                             format!(
                                                 "{} {}",
                                                 tile.item_count,
@@ -2500,7 +2733,12 @@ pub fn render_multiview_dialog(
                                                 } else {
                                                     "sources"
                                                 }
-                                            ),
+                                            )
+                                        };
+                                        painter.text(
+                                            rect.center() + Vec2::new(0.0, 12.0),
+                                            egui::Align2::CENTER_CENTER,
+                                            count_text,
                                             egui::FontId::proportional(11.0),
                                             TEXT_MUTED,
                                         );
@@ -2526,15 +2764,27 @@ pub fn render_multiview_dialog(
             if is_double_click {
                 let _ = eng.trigger_studio_transition();
                 drop(eng);
-                ui_state.set_status(format!("Multiview transitioned to '{name}'"));
+                ui_state.set_status(if lang.is_zh() {
+                    format!("多画面视图已转场至“{name}”")
+                } else {
+                    format!("Multiview transitioned to '{name}'")
+                });
             } else {
                 drop(eng);
-                ui_state.set_status(format!("Multiview preview set to '{name}'"));
+                ui_state.set_status(if lang.is_zh() {
+                    format!("多画面视图预览已设为“{name}”")
+                } else {
+                    format!("Multiview preview set to '{name}'")
+                });
             }
         } else {
             let _ = eng.set_program_scene(scene_id);
             drop(eng);
-            ui_state.set_status(format!("Multiview switched to '{name}'"));
+            ui_state.set_status(if lang.is_zh() {
+                format!("多画面视图已切换至“{name}”")
+            } else {
+                format!("Multiview switched to '{name}'")
+            });
         }
     }
 
@@ -2551,6 +2801,7 @@ fn paint_multiview_monitor(
     label: &str,
     border_color: Color32,
 ) {
+    let lang = active_language(ui.ctx());
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let painter = ui.painter();
     painter.rect_filled(rect, CornerRadius::same(4), Color32::BLACK);
@@ -2562,7 +2813,7 @@ fn paint_multiview_monitor(
         painter.text(
             rect.center(),
             egui::Align2::CENTER_CENTER,
-            "No GPU Preview Texture",
+            tr(lang, "No GPU Preview Texture"),
             egui::FontId::proportional(12.0),
             TEXT_MUTED,
         );
@@ -2779,6 +3030,7 @@ pub fn render_log_viewer_dialog(
     runtime: &StudioRuntime,
     ui_state: &mut UiState,
 ) {
+    let lang = active_language(ctx);
     let mut open = ui_state.show_log_viewer;
     let mut close_clicked = false;
     let mut copy_clicked = false;
@@ -2786,7 +3038,7 @@ pub fn render_log_viewer_dialog(
 
     let mut log_text = build_diagnostic_log(runtime, ui_state);
 
-    egui::Window::new("Current Log File")
+    egui::Window::new(tr(lang, "Current Log File"))
         .id(egui::Id::unique("robs_log_viewer_window"))
         .open(&mut open)
         .resizable(true)
@@ -2802,17 +3054,18 @@ pub fn render_log_viewer_dialog(
                 .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(8, 6)))
                 .show(ui, |ui| {
                     ui.horizontal_centered(|ui| {
-                        let copy_btn =
-                            egui::Button::new(RichText::new("Copy to Clipboard").strong())
-                                .fill(PRIMARY);
+                        let copy_btn = egui::Button::new(
+                            RichText::new(tr(lang, "Copy to Clipboard")).strong(),
+                        )
+                        .fill(PRIMARY);
                         if ui.add(copy_btn).clicked() {
                             copy_clicked = true;
                         }
-                        if ui.button("Open Config Folder").clicked() {
+                        if ui.button(tr(lang, "Open Config Folder")).clicked() {
                             open_folder_clicked = true;
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Close").clicked() {
+                            if ui.button(tr(lang, "Close")).clicked() {
                                 close_clicked = true;
                             }
                         });
@@ -2838,14 +3091,15 @@ pub fn render_log_viewer_dialog(
 
     if copy_clicked {
         ctx.copy_text(log_text);
-        ui_state.set_status("Diagnostic log copied to clipboard");
+        ui_state.set_status(tr(lang, "Diagnostic log copied to clipboard"));
     }
     if open_folder_clicked {
         match open_folder_in_os(&runtime.config_dir) {
-            Ok(()) => ui_state.set_status(format!(
-                "Opened config folder: {}",
-                runtime.config_dir.display()
-            )),
+            Ok(()) => ui_state.set_status(if lang.is_zh() {
+                format!("已打开配置文件夹：{}", runtime.config_dir.display())
+            } else {
+                format!("Opened config folder: {}", runtime.config_dir.display())
+            }),
             Err(err) => ui_state.set_status(err),
         }
     }

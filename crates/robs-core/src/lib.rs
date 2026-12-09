@@ -8,6 +8,7 @@ pub mod engine;
 pub mod error;
 pub mod events;
 pub mod hotkeys;
+pub mod i18n;
 pub mod ids;
 pub mod persistence;
 pub mod properties;
@@ -24,6 +25,7 @@ pub use crate::events::{EngineEvent, EventBus, EventSubscription};
 pub use crate::hotkeys::{
     HotkeyAction, HotkeyBinding, HotkeyRegistry, KeyCombination, KeyModifiers,
 };
+pub use crate::i18n::{UiLanguage, detect_system_language};
 pub use crate::ids::{
     CanvasId, EncoderId, FilterId, OutputId, SceneId, SceneItemId, SourceId, TransitionId,
 };

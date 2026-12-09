@@ -52,12 +52,59 @@ const MIN_EXTENT_DIM: u32 = 32;
 /// Global lazily-loaded system font database shared across all [`TextSource`] instances.
 static SYSTEM_FONTS: OnceLock<fontdb::Database> = OnceLock::new();
 
+/// Global lazily-loaded CJK fallback system font used when the primary font lacks a glyph.
+static CJK_FALLBACK_FONT: OnceLock<Option<(Arc<[u8]>, u32)>> = OnceLock::new();
+
 fn system_fonts() -> &'static fontdb::Database {
     SYSTEM_FONTS.get_or_init(|| {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
         db
     })
+}
+
+/// Resolves and caches a system CJK font capable of rendering Simplified Chinese glyphs.
+fn cjk_fallback_font_bytes() -> Option<(Arc<[u8]>, u32)> {
+    CJK_FALLBACK_FONT
+        .get_or_init(|| {
+            let db = system_fonts();
+            const CANDIDATES: &[&str] = &[
+                "Microsoft YaHei",
+                "Microsoft YaHei UI",
+                "PingFang SC",
+                "Hiragino Sans GB",
+                "Noto Sans CJK SC",
+                "Noto Sans SC",
+                "Source Han Sans SC",
+                "WenQuanYi Micro Hei",
+                "WenQuanYi Zen Hei",
+                "DengXian",
+                "SimHei",
+                "SimSun",
+            ];
+            for name in CANDIDATES {
+                let query = fontdb::Query {
+                    families: &[fontdb::Family::Name(name)],
+                    ..fontdb::Query::default()
+                };
+                if let Some(id) = db.query(&query) {
+                    let loaded = db
+                        .with_face_data(id, |bytes, index| {
+                            let parsed = FontRef::try_from_slice_and_index(bytes, index).ok()?;
+                            if parsed.glyph_id('中') == GlyphId(0) {
+                                return None;
+                            }
+                            Some((Arc::<[u8]>::from(bytes), index))
+                        })
+                        .flatten();
+                    if loaded.is_some() {
+                        return loaded;
+                    }
+                }
+            }
+            None
+        })
+        .clone()
 }
 
 /// Case transformation applied to text content before layout and rasterization.
@@ -408,6 +455,11 @@ impl TextSource {
     /// Re-renders the internal premultiplied RGBA8 video frame and bumps `generation`.
     fn rerender(&mut self) {
         let font_data = self.resolve_system_font();
+        let fallback_data = if self.force_bitmap_fallback {
+            None
+        } else {
+            cjk_fallback_font_bytes()
+        };
         let processed = self.processed_text();
 
         self.generation = self.generation.wrapping_add(1).max(1);
@@ -417,6 +469,9 @@ impl TextSource {
             &processed,
             &self.config,
             font_data.as_ref().map(|(bytes, idx)| (bytes.as_ref(), *idx)),
+            fallback_data
+                .as_ref()
+                .map(|(bytes, idx)| (bytes.as_ref(), *idx)),
             generation,
         );
     }
@@ -720,10 +775,12 @@ struct FontMetrics {
     line_height: f32,
 }
 
-/// Active glyph rasterization backend (vector `ab_glyph` font or built-in 5×7 bitmap font).
+/// Active glyph rasterization backend (vector `ab_glyph` font with optional CJK fallback,
+/// or built-in 5×7 bitmap font).
 enum RasterFont<'a> {
     Vector {
         font: FontRef<'a>,
+        fallback: Option<FontRef<'a>>,
         scale: PxScale,
     },
     Bitmap {
@@ -736,7 +793,7 @@ enum RasterFont<'a> {
 impl<'a> RasterFont<'a> {
     fn metrics(&self) -> FontMetrics {
         match self {
-            Self::Vector { font, scale } => {
+            Self::Vector { font, scale, .. } => {
                 let scaled = font.as_scaled(*scale);
                 let ascent = scaled.ascent().max(1.0);
                 let descent = scaled.descent().abs();
@@ -761,17 +818,41 @@ impl<'a> RasterFont<'a> {
 
     fn measure_line(&self, line: &str) -> f32 {
         match self {
-            Self::Vector { font, scale } => {
+            Self::Vector {
+                font,
+                fallback,
+                scale,
+            } => {
                 let scaled = font.as_scaled(*scale);
+                let fb_scaled = fallback.as_ref().map(|f| f.as_scaled(*scale));
                 let mut width = 0.0f32;
-                let mut prev: Option<GlyphId> = None;
+                let mut prev: Option<(bool, GlyphId)> = None;
                 for ch in line.chars() {
-                    let gid = scaled.glyph_id(ch);
-                    if let Some(p) = prev {
-                        width += scaled.kern(p, gid);
+                    let primary_gid = scaled.glyph_id(ch);
+                    let use_fallback = primary_gid == GlyphId(0)
+                        && !ch.is_control()
+                        && !ch.is_whitespace()
+                        && fb_scaled
+                            .as_ref()
+                            .is_some_and(|fb| fb.glyph_id(ch) != GlyphId(0));
+
+                    if use_fallback {
+                        if let Some(fb) = &fb_scaled {
+                            let gid = fb.glyph_id(ch);
+                            if let Some((true, p)) = prev {
+                                width += fb.kern(p, gid);
+                            }
+                            width += fb.h_advance(gid);
+                            prev = Some((true, gid));
+                            continue;
+                        }
                     }
-                    width += scaled.h_advance(gid);
-                    prev = Some(gid);
+
+                    if let Some((false, p)) = prev {
+                        width += scaled.kern(p, primary_gid);
+                    }
+                    width += scaled.h_advance(primary_gid);
+                    prev = Some((false, primary_gid));
                 }
                 width.max(0.0)
             }
@@ -801,17 +882,46 @@ impl<'a> RasterFont<'a> {
         mask: &mut [f32],
     ) {
         match self {
-            Self::Vector { font, scale } => {
+            Self::Vector {
+                font,
+                fallback,
+                scale,
+            } => {
                 let scaled = font.as_scaled(*scale);
+                let fb_scaled = fallback.as_ref().map(|f| f.as_scaled(*scale));
                 let mut pen_x = start_x;
-                let mut prev: Option<GlyphId> = None;
+                let mut prev: Option<(bool, GlyphId)> = None;
                 for ch in line.chars() {
-                    let gid = scaled.glyph_id(ch);
-                    if let Some(p) = prev {
-                        pen_x += scaled.kern(p, gid);
-                    }
+                    let primary_gid = scaled.glyph_id(ch);
+                    let use_fallback = primary_gid == GlyphId(0)
+                        && !ch.is_control()
+                        && !ch.is_whitespace()
+                        && fb_scaled
+                            .as_ref()
+                            .is_some_and(|fb| fb.glyph_id(ch) != GlyphId(0));
+
+                    let (active_font, gid) = if use_fallback {
+                        if let (Some(fb_font), Some(fb)) = (fallback.as_ref(), fb_scaled.as_ref()) {
+                            let fb_gid = fb.glyph_id(ch);
+                            if let Some((true, p)) = prev {
+                                pen_x += fb.kern(p, fb_gid);
+                            }
+                            (fb_font, fb_gid)
+                        } else {
+                            if let Some((false, p)) = prev {
+                                pen_x += scaled.kern(p, primary_gid);
+                            }
+                            (font, primary_gid)
+                        }
+                    } else {
+                        if let Some((false, p)) = prev {
+                            pen_x += scaled.kern(p, primary_gid);
+                        }
+                        (font, primary_gid)
+                    };
+
                     let glyph = gid.with_scale_and_position(*scale, point(pen_x, baseline_y));
-                    if let Some(outlined) = font.outline_glyph(glyph) {
+                    if let Some(outlined) = active_font.outline_glyph(glyph) {
                         let bounds = outlined.px_bounds();
                         let origin_x = bounds.min.x.floor() as i32;
                         let origin_y = bounds.min.y.floor() as i32;
@@ -829,8 +939,15 @@ impl<'a> RasterFont<'a> {
                             }
                         });
                     }
+                    if use_fallback {
+                        if let Some(fb) = &fb_scaled {
+                            pen_x += fb.h_advance(gid);
+                            prev = Some((true, gid));
+                            continue;
+                        }
+                    }
                     pen_x += scaled.h_advance(gid);
-                    prev = Some(gid);
+                    prev = Some((false, gid));
                 }
             }
             Self::Bitmap {
@@ -984,6 +1101,7 @@ fn render_text_frame(
     text: &str,
     config: &TextConfig,
     font_data: Option<(&[u8], u32)>,
+    fallback_font_data: Option<(&[u8], u32)>,
     generation: u64,
 ) -> Option<VideoFrameRgba> {
     if text.is_empty() && !config.extents {
@@ -991,16 +1109,22 @@ fn render_text_frame(
     }
 
     let px_size = config.font.size.max(6) as f32;
-    let raster = match font_data.and_then(|(bytes, idx)| {
-        FontRef::try_from_slice_and_index(bytes, idx)
-            .ok()
-            .map(|font| RasterFont::Vector {
-                font,
-                scale: PxScale::from(px_size),
-            })
-    }) {
-        Some(v) => v,
-        None => RasterFont::Bitmap {
+    let fallback_ref = fallback_font_data
+        .and_then(|(bytes, idx)| FontRef::try_from_slice_and_index(bytes, idx).ok());
+    let primary_ref = font_data
+        .and_then(|(bytes, idx)| FontRef::try_from_slice_and_index(bytes, idx).ok());
+    let raster = match (primary_ref, fallback_ref) {
+        (Some(font), fallback) => RasterFont::Vector {
+            font,
+            fallback,
+            scale: PxScale::from(px_size),
+        },
+        (None, Some(font)) => RasterFont::Vector {
+            font,
+            fallback: None,
+            scale: PxScale::from(px_size),
+        },
+        (None, None) => RasterFont::Bitmap {
             pixel_size: px_size,
             bold: config.font.bold,
             italic: config.font.italic,
@@ -1681,6 +1805,24 @@ mod tests {
         assert!(
             visible > 50,
             "expected visible rendered glyph pixels, got {visible}"
+        );
+    }
+
+    #[test]
+    fn chinese_text_renders_non_empty_premultiplied_pixels() {
+        let mut src = TextSource::new();
+        let mut s = Settings::new();
+        s.set_str("text", "你好世界 ROBS 直播");
+        src.apply_settings(&s);
+
+        let frame = src.video_frame().expect("Chinese text frame should be produced");
+        assert!(frame.width > 10 && frame.height > 10);
+        assert_valid_premultiplied(frame);
+
+        let visible = count_visible_pixels(frame);
+        assert!(
+            visible > 50,
+            "expected visible rendered Chinese glyph pixels, got {visible}"
         );
     }
 

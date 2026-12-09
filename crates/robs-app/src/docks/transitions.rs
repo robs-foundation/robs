@@ -7,6 +7,7 @@ use egui::{
 };
 use robs_core::{TransitionId, TransitionRecord};
 
+use crate::i18n::{active_language, tr};
 use crate::icons::{Icon, flat_icon_button};
 use crate::runtime::StudioRuntime;
 use crate::state::UiState;
@@ -119,6 +120,7 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
         && selected_fixed_duration.is_none();
 
     let palette = theme::active_palette(ui.ctx());
+    let lang = active_language(ui.ctx());
     let mut action: Option<TransitionAction> = None;
 
     egui::CentralPanel::default()
@@ -133,12 +135,12 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
                     // 1. Full-width active transition preset dropdown.
                     let combo_w = (ui.available_width() - 4.0).max(60.0);
                     ComboBox::from_id_salt("robs_scene_transition_combo")
-                        .selected_text(selected_name)
+                        .selected_text(tr(lang, selected_name))
                         .width(combo_w)
                         .show_ui(ui, |ui| {
                             for (id, name, _, _) in &snap.transitions {
                                 let is_selected = selected_id == Some(*id);
-                                if ui.selectable_label(is_selected, name).clicked() {
+                                if ui.selectable_label(is_selected, tr(lang, name)).clicked() {
                                     action = Some(TransitionAction::Select(*id));
                                 }
                             }
@@ -159,7 +161,7 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
                             btn_size,
                             Icon::MoreVert,
                             palette.text,
-                            "Transition Properties & Options",
+                            tr(lang, "Transition Properties & Options"),
                         );
                         let more_popup_id = ui.scope_id().with("robs_transition_more_popup");
                         Popup::from_toggle_button_response(&more_btn)
@@ -167,10 +169,22 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
                             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
                             .show(|ui| {
                                 ui.set_min_width(164.0);
-                                if ui.button("Properties").clicked() {
+                                if ui.button(tr(lang, "Properties")).clicked() {
+                                    let display_name = tr(lang, selected_name);
                                     let desc = if let Some(fixed) = selected_fixed_duration {
+                                        if lang.is_zh() {
+                                            format!(
+                                                "转场“{display_name}”({selected_type_id}，固定 {fixed} ms)"
+                                            )
+                                        } else {
+                                            format!(
+                                                "Transition '{selected_name}' ({selected_type_id}, fixed {fixed} ms)"
+                                            )
+                                        }
+                                    } else if lang.is_zh() {
                                         format!(
-                                            "Transition '{selected_name}' ({selected_type_id}, fixed {fixed} ms)"
+                                            "转场“{display_name}”({selected_type_id}，{} ms)",
+                                            snap.duration_ms
                                         )
                                     } else {
                                         format!(
@@ -184,7 +198,7 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
                                 if ui
                                     .add_enabled(
                                         selected_fixed_duration.is_none(),
-                                        Button::new("Reset Duration (300 ms)"),
+                                        Button::new(tr(lang, "Reset Duration (300 ms)")),
                                     )
                                     .clicked()
                                 {
@@ -195,7 +209,7 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
                                 }
                                 ui.separator();
                                 if ui
-                                    .add_enabled(can_remove, Button::new("Remove"))
+                                    .add_enabled(can_remove, Button::new(tr(lang, "Remove")))
                                     .clicked()
                                 {
                                     if let Some(id) = selected_id {
@@ -218,7 +232,7 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
                                     btn_size,
                                     Icon::Trash,
                                     remove_tint,
-                                    "Remove Selected Transition",
+                                    tr(lang, "Remove Selected Transition"),
                                 )
                             })
                             .inner
@@ -235,7 +249,7 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
                             btn_size,
                             Icon::Plus,
                             palette.text,
-                            "Add Transition",
+                            tr(lang, "Add Transition"),
                         );
                         let add_popup_id = ui.scope_id().with("robs_add_transition_popup");
                         Popup::from_toggle_button_response(&add_btn)
@@ -244,7 +258,7 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
                             .show(|ui| {
                                 ui.set_min_width(148.0);
                                 for &(type_id, label) in &ADDABLE_TRANSITIONS {
-                                    if ui.button(label).clicked() {
+                                    if ui.button(tr(lang, label)).clicked() {
                                         action = Some(TransitionAction::Add {
                                             type_id,
                                             base_name: label,
@@ -260,7 +274,11 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
                         ui.add_space(6.0);
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
-                            ui.label(RichText::new("Duration").color(palette.text).size(12.5));
+                            ui.label(
+                                RichText::new(tr(lang, "Duration"))
+                                    .color(palette.text)
+                                    .size(12.5),
+                            );
 
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 let mut duration = clamp_transition_duration(snap.duration_ms);

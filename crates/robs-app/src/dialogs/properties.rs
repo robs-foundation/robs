@@ -17,6 +17,7 @@ use robs_core::{
 use robs_sources::SourceRegistry;
 use serde_json::{Value, json};
 
+use crate::i18n::{active_language, tr, tr_target_label};
 use crate::icons::{Icon, icon_for_source_type, inline_icon_button, paint_icon};
 use crate::runtime::StudioRuntime;
 use crate::state::UiState;
@@ -884,13 +885,20 @@ pub fn render_properties_dialog(
         .unwrap_or_default();
     let schema = schema_for_source_type(&type_id, &targets, &settings);
 
+    let lang = active_language(ctx);
     let color_order = color_byte_order_for_source(&type_id);
     let mut open = true;
     let mut changed = false;
     let mut restore_defaults = false;
     let mut close_clicked = false;
 
-    egui::Window::new(format!("Properties for '{source_name}'"))
+    let win_title = if lang.is_zh() {
+        format!("“{source_name}”的属性")
+    } else {
+        format!("Properties for '{source_name}'")
+    };
+
+    egui::Window::new(win_title)
         .id(egui::Id::unique(("robs_properties_window", source_id)))
         .open(&mut open)
         .resizable(true)
@@ -908,12 +916,13 @@ pub fn render_properties_dialog(
                 .show(ui, |ui| {
                     ui.separator();
                     ui.horizontal_centered(|ui| {
-                        if ui.button("Restore Defaults").clicked() {
+                        if ui.button(tr(lang, "Restore Defaults")).clicked() {
                             restore_defaults = true;
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let ok = egui::Button::new(RichText::new("OK").strong()).fill(PRIMARY);
-                            if ui.add(ok).clicked() || ui.button("Close").clicked() {
+                            let ok = egui::Button::new(RichText::new(tr(lang, "OK")).strong())
+                                .fill(PRIMARY);
+                            if ui.add(ok).clicked() || ui.button(tr(lang, "Close")).clicked() {
                                 close_clicked = true;
                             }
                         });
@@ -934,9 +943,13 @@ pub fn render_properties_dialog(
                             TEXT_MUTED,
                         );
                         ui.label(
-                            RichText::new(format!("Type: {type_id}"))
-                                .small()
-                                .color(TEXT_MUTED),
+                            RichText::new(if lang.is_zh() {
+                                format!("类型：{type_id}")
+                            } else {
+                                format!("Type: {type_id}")
+                            })
+                            .small()
+                            .color(TEXT_MUTED),
                         );
                     });
                     ui.separator();
@@ -1003,15 +1016,30 @@ fn render_property(
         return false;
     }
 
+    let lang = active_language(ctx);
+    let label_text: String = if prop.name == "__plugin_info" && lang.is_zh() {
+        if let Some(rest) = prop.label.strip_prefix("Third-party / plugin source (") {
+            format!("第三方 / 插件来源（{}", rest.trim_end_matches(')')) + "）"
+        } else {
+            tr(lang, &prop.label).to_owned()
+        }
+    } else {
+        tr(lang, &prop.label).to_owned()
+    };
+    let colon_label = if lang.is_zh() {
+        format!("{label_text}：")
+    } else {
+        format!("{label_text}:")
+    };
     let mut changed = false;
 
     ui.add_enabled_ui(prop.enabled, |ui| {
         match &prop.kind {
             PropertyKind::Bool => {
                 let mut val = settings.get_bool(&prop.name);
-                let resp = ui.checkbox(&mut val, &prop.label);
+                let resp = ui.checkbox(&mut val, &label_text);
                 if let Some(tip) = &prop.tooltip {
-                    resp.on_hover_text(tip);
+                    resp.on_hover_text(tr(lang, tip));
                 }
                 if val != settings.get_bool(&prop.name) {
                     settings.set_bool(&prop.name, val);
@@ -1029,9 +1057,9 @@ fn render_property(
                 let mut val = settings.get_i64(&prop.name).clamp(*min, *max);
                 let old = val;
                 ui.horizontal(|ui| {
-                    let lbl = ui.label(format!("{}:", prop.label));
+                    let lbl = ui.label(&colon_label);
                     if let Some(tip) = &prop.tooltip {
-                        lbl.on_hover_text(tip);
+                        lbl.on_hover_text(tr(lang, tip));
                     }
                     match style {
                         NumberStyle::Slider => {
@@ -1069,9 +1097,9 @@ fn render_property(
                 let mut val = settings.get_f64(&prop.name).clamp(*min, *max);
                 let old = val;
                 ui.horizontal(|ui| {
-                    let lbl = ui.label(format!("{}:", prop.label));
+                    let lbl = ui.label(&colon_label);
                     if let Some(tip) = &prop.tooltip {
-                        lbl.on_hover_text(tip);
+                        lbl.on_hover_text(tr(lang, tip));
                     }
                     let spd = if *step > 0.0 && step.is_finite() {
                         *step
@@ -1106,23 +1134,23 @@ fn render_property(
             PropertyKind::Text { style, monospace } => match style {
                 TextStyle::InfoNormal => {
                     egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.label(RichText::new(&prop.label).color(HOVER_BLUE));
+                        ui.label(RichText::new(&label_text).color(HOVER_BLUE));
                     });
                 }
                 TextStyle::InfoWarning => {
                     egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.label(RichText::new(&prop.label).color(YELLOW));
+                        ui.label(RichText::new(&label_text).color(YELLOW));
                     });
                 }
                 TextStyle::InfoError => {
                     egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.label(RichText::new(&prop.label).color(RED));
+                        ui.label(RichText::new(&label_text).color(RED));
                     });
                 }
                 TextStyle::Multiline => {
-                    let lbl = ui.label(format!("{}:", prop.label));
+                    let lbl = ui.label(&colon_label);
                     if let Some(tip) = &prop.tooltip {
-                        lbl.on_hover_text(tip);
+                        lbl.on_hover_text(tr(lang, tip));
                     }
                     let mut val = settings.get_string(&prop.name);
                     let mut edit = egui::TextEdit::multiline(&mut val)
@@ -1138,9 +1166,9 @@ fn render_property(
                 }
                 TextStyle::Default | TextStyle::Password => {
                     ui.horizontal(|ui| {
-                        let lbl = ui.label(format!("{}:", prop.label));
+                        let lbl = ui.label(&colon_label);
                         if let Some(tip) = &prop.tooltip {
-                            lbl.on_hover_text(tip);
+                            lbl.on_hover_text(tr(lang, tip));
                         }
                         let mut val = settings.get_string(&prop.name);
                         let mut edit = egui::TextEdit::singleline(&mut val)
@@ -1163,9 +1191,9 @@ fn render_property(
                 default_path,
             } => {
                 ui.horizontal(|ui| {
-                    let lbl = ui.label(format!("{}:", prop.label));
+                    let lbl = ui.label(&colon_label);
                     if let Some(tip) = &prop.tooltip {
-                        lbl.on_hover_text(tip);
+                        lbl.on_hover_text(tr(lang, tip));
                     }
                     let mut val = settings.get_string(&prop.name);
                     if ui
@@ -1175,7 +1203,7 @@ fn render_property(
                         settings.set_str(&prop.name, val.clone());
                         changed = true;
                     }
-                    if ui.button("Browse...").clicked() {
+                    if ui.button(tr(lang, "Browse...")).clicked() {
                         let mut dialog = rfd::FileDialog::new();
                         if !default_path.is_empty() {
                             dialog = dialog.set_directory(default_path);
@@ -1183,7 +1211,7 @@ fn render_property(
                         let exts = parse_filter_extensions(filter);
                         if !exts.is_empty() && *style != PathStyle::Directory {
                             let ext_refs: Vec<&str> = exts.iter().map(String::as_str).collect();
-                            dialog = dialog.add_filter("Supported Files", &ext_refs);
+                            dialog = dialog.add_filter(tr(lang, "Supported Files"), &ext_refs);
                         }
                         let picked = match style {
                             PathStyle::FileOpen => dialog.pick_file(),
@@ -1207,21 +1235,21 @@ fn render_property(
                             .as_ref()
                             .is_some_and(|v| json_values_equal(&opt.value, v))
                     })
-                    .map(|opt| opt.label.clone())
+                    .map(|opt| tr_target_label(lang, &opt.label))
                     .unwrap_or_else(|| {
                         current_val
                             .as_ref()
-                            .and_then(|v| v.as_str().map(str::to_owned))
+                            .and_then(|v| v.as_str().map(|s| tr_target_label(lang, s)))
                             .or_else(|| current_val.as_ref().map(ToString::to_string))
-                            .unwrap_or_else(|| "(Select...)".to_owned())
+                            .unwrap_or_else(|| tr(lang, "(Select...)").to_owned())
                     });
 
                 match style {
                     ListStyle::Dropdown => {
                         ui.horizontal(|ui| {
-                            let lbl = ui.label(format!("{}:", prop.label));
+                            let lbl = ui.label(&colon_label);
                             if let Some(tip) = &prop.tooltip {
-                                lbl.on_hover_text(tip);
+                                lbl.on_hover_text(tr(lang, tip));
                             }
                             egui::ComboBox::from_id_salt(("prop_list", source_id, &prop.name))
                                 .selected_text(current_label)
@@ -1231,9 +1259,10 @@ fn render_property(
                                         let selected = current_val
                                             .as_ref()
                                             .is_some_and(|v| json_values_equal(&opt.value, v));
+                                        let disp = tr_target_label(lang, &opt.label);
                                         let resp = ui.add_enabled(
                                             !opt.disabled,
-                                            egui::Button::selectable(selected, &opt.label),
+                                            egui::Button::selectable(selected, disp),
                                         );
                                         if resp.clicked() {
                                             settings.set_value(&prop.name, opt.value.clone());
@@ -1245,9 +1274,9 @@ fn render_property(
                     }
                     ListStyle::Editable => {
                         ui.horizontal(|ui| {
-                            let lbl = ui.label(format!("{}:", prop.label));
+                            let lbl = ui.label(&colon_label);
                             if let Some(tip) = &prop.tooltip {
-                                lbl.on_hover_text(tip);
+                                lbl.on_hover_text(tr(lang, tip));
                             }
                             let mut txt = settings.get_string(&prop.name);
                             if ui
@@ -1258,14 +1287,15 @@ fn render_property(
                                 changed = true;
                             }
                             egui::ComboBox::from_id_salt(("prop_edit_list", source_id, &prop.name))
-                                .selected_text("Presets")
+                                .selected_text(tr(lang, "Presets"))
                                 .width(120.0)
                                 .show_ui(ui, |ui| {
                                     for opt in options {
+                                        let disp = tr_target_label(lang, &opt.label);
                                         if ui
                                             .add_enabled(
                                                 !opt.disabled,
-                                                egui::Button::selectable(false, &opt.label),
+                                                egui::Button::selectable(false, disp),
                                             )
                                             .clicked()
                                         {
@@ -1277,16 +1307,17 @@ fn render_property(
                         });
                     }
                     ListStyle::Radio => {
-                        ui.label(format!("{}:", prop.label));
+                        ui.label(&colon_label);
                         ui.horizontal_wrapped(|ui| {
                             for opt in options {
                                 let selected = current_val
                                     .as_ref()
                                     .is_some_and(|v| json_values_equal(&opt.value, v));
+                                let disp = tr_target_label(lang, &opt.label);
                                 if ui
                                     .add_enabled(
                                         !opt.disabled,
-                                        egui::RadioButton::new(selected, &opt.label),
+                                        egui::RadioButton::new(selected, disp),
                                     )
                                     .clicked()
                                 {
@@ -1304,9 +1335,9 @@ fn render_property(
                 let [r, g, b, a] = unpack_color(raw, color_order);
                 let mut rgb = [r, g, b];
                 ui.horizontal(|ui| {
-                    let lbl = ui.label(format!("{}:", prop.label));
+                    let lbl = ui.label(&colon_label);
                     if let Some(tip) = &prop.tooltip {
-                        lbl.on_hover_text(tip);
+                        lbl.on_hover_text(tr(lang, tip));
                     }
                     if egui::color_picker::color_edit_button_srgb(ui, &mut rgb).changed() {
                         let new_alpha = if a == 0 { 255 } else { a };
@@ -1330,9 +1361,9 @@ fn render_property(
                 let [r, g, b, a] = unpack_color(raw, color_order);
                 let mut srgba = Color32::from_rgba_unmultiplied(r, g, b, a);
                 ui.horizontal(|ui| {
-                    let lbl = ui.label(format!("{}:", prop.label));
+                    let lbl = ui.label(&colon_label);
                     if let Some(tip) = &prop.tooltip {
-                        lbl.on_hover_text(tip);
+                        lbl.on_hover_text(tr(lang, tip));
                     }
                     if egui::color_picker::color_edit_button_srgba(
                         ui,
@@ -1364,11 +1395,11 @@ fn render_property(
                 let mut font: FontDesc = settings.get_font(&prop.name);
                 let original = font.clone();
                 egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.label(RichText::new(&prop.label).strong());
+                    ui.label(RichText::new(&label_text).strong());
                     ui.horizontal(|ui| {
-                        ui.label("Face:");
+                        ui.label(tr(lang, "Face:"));
                         ui.add(egui::TextEdit::singleline(&mut font.face).desired_width(160.0));
-                        ui.label("Size:");
+                        ui.label(tr(lang, "Size:"));
                         ui.add(
                             egui::DragValue::new(&mut font.size)
                                 .speed(1)
@@ -1377,10 +1408,10 @@ fn render_property(
                         );
                     });
                     ui.horizontal(|ui| {
-                        ui.checkbox(&mut font.bold, "Bold");
-                        ui.checkbox(&mut font.italic, "Italic");
-                        ui.checkbox(&mut font.underline, "Underline");
-                        ui.checkbox(&mut font.strikeout, "Strikeout");
+                        ui.checkbox(&mut font.bold, tr(lang, "Bold"));
+                        ui.checkbox(&mut font.italic, tr(lang, "Italic"));
+                        ui.checkbox(&mut font.underline, tr(lang, "Underline"));
+                        ui.checkbox(&mut font.strikeout, tr(lang, "Strikeout"));
                     });
                 });
                 if font != original {
@@ -1390,10 +1421,10 @@ fn render_property(
             }
 
             PropertyKind::Button { url } => {
-                let resp = ui.button(&prop.label);
+                let resp = ui.button(&label_text);
                 let clicked = resp.clicked();
                 if let Some(tip) = &prop.tooltip {
-                    resp.on_hover_text(tip);
+                    resp.on_hover_text(tr(lang, tip));
                 }
                 if clicked {
                     if let Some(target_url) = url {
@@ -1423,7 +1454,7 @@ fn render_property(
 
                 let mut list_changed = false;
                 egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.label(RichText::new(&prop.label).strong());
+                    ui.label(RichText::new(&label_text).strong());
                     let mut remove_idx = None;
                     let mut swap_pair = None;
                     let len = entries.len();
@@ -1440,7 +1471,7 @@ fn render_property(
                                         btn_size,
                                         Icon::Minus,
                                         RED,
-                                        "Remove entry",
+                                        tr(lang, "Remove entry"),
                                     )
                                     .clicked()
                                     {
@@ -1452,7 +1483,7 @@ fn render_property(
                                             btn_size,
                                             Icon::ArrowDown,
                                             TEXT,
-                                            "Move entry down",
+                                            tr(lang, "Move entry down"),
                                         )
                                         .clicked()
                                     {
@@ -1464,7 +1495,7 @@ fn render_property(
                                             btn_size,
                                             Icon::ArrowUp,
                                             TEXT,
-                                            "Move entry up",
+                                            tr(lang, "Move entry up"),
                                         )
                                         .clicked()
                                     {
@@ -1489,12 +1520,14 @@ fn render_property(
                             egui::TextEdit::singleline(&mut new_entry)
                                 .desired_width(220.0)
                                 .hint_text(match style {
-                                    EditableListStyle::Strings => "Add text entry...",
-                                    EditableListStyle::Files => "File path...",
-                                    EditableListStyle::FilesAndUrls => "File path or URL...",
+                                    EditableListStyle::Strings => tr(lang, "Add text entry..."),
+                                    EditableListStyle::Files => tr(lang, "File path..."),
+                                    EditableListStyle::FilesAndUrls => {
+                                        tr(lang, "File path or URL...")
+                                    }
                                 }),
                         );
-                        if ui.button("Add").clicked() && !new_entry.trim().is_empty() {
+                        if ui.button(tr(lang, "Add")).clicked() && !new_entry.trim().is_empty() {
                             entries.push(new_entry.trim().to_owned());
                             new_entry.clear();
                             list_changed = true;
@@ -1502,13 +1535,13 @@ fn render_property(
                         if matches!(
                             style,
                             EditableListStyle::Files | EditableListStyle::FilesAndUrls
-                        ) && ui.button("Browse File...").clicked()
+                        ) && ui.button(tr(lang, "Browse File...")).clicked()
                         {
                             let mut dlg = rfd::FileDialog::new();
                             let exts = parse_filter_extensions(filter);
                             if !exts.is_empty() {
                                 let refs: Vec<&str> = exts.iter().map(String::as_str).collect();
-                                dlg = dlg.add_filter("Files", &refs);
+                                dlg = dlg.add_filter(tr(lang, "Files"), &refs);
                             }
                             if let Some(path) = dlg.pick_file() {
                                 entries.push(path.display().to_string());
@@ -1537,20 +1570,20 @@ fn render_property(
                 let selected_label = options
                     .iter()
                     .find(|(_, n, d)| *n == cur_num && *d == cur_den)
-                    .map(|(l, _, _)| l.clone())
+                    .map(|(l, _, _)| tr(lang, l).to_owned())
                     .unwrap_or_else(|| format!("{cur_num}/{cur_den} FPS"));
 
                 ui.horizontal(|ui| {
-                    let lbl = ui.label(format!("{}:", prop.label));
+                    let lbl = ui.label(&colon_label);
                     if let Some(tip) = &prop.tooltip {
-                        lbl.on_hover_text(tip);
+                        lbl.on_hover_text(tr(lang, tip));
                     }
                     egui::ComboBox::from_id_salt(("prop_fps", source_id, &prop.name))
                         .selected_text(selected_label)
                         .show_ui(ui, |ui| {
                             for (label, num, den) in options {
                                 let selected = *num == cur_num && *den == cur_den;
-                                if ui.selectable_label(selected, label).clicked() {
+                                if ui.selectable_label(selected, tr(lang, label)).clicked() {
                                     settings.set_value(
                                         &prop.name,
                                         json!({ "numerator": num, "denominator": den }),
@@ -1567,13 +1600,13 @@ fn render_property(
                     ui.set_width(ui.available_width());
                     let enabled_inner = match style {
                         GroupStyle::Normal => {
-                            ui.label(RichText::new(&prop.label).strong());
+                            ui.label(RichText::new(&label_text).strong());
                             true
                         }
                         GroupStyle::Checkable => {
                             let mut checked = settings.get_bool(&prop.name);
                             if ui
-                                .checkbox(&mut checked, RichText::new(&prop.label).strong())
+                                .checkbox(&mut checked, RichText::new(&label_text).strong())
                                 .changed()
                             {
                                 settings.set_bool(&prop.name, checked);

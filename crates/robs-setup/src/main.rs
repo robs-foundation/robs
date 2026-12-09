@@ -11,6 +11,8 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+#[cfg(windows)]
+use robs_setup::i18n as setup_i18n;
 use robs_setup::{
     CliArgs, default_install_dir, execute_install, execute_uninstall, run_wizard,
 };
@@ -75,13 +77,10 @@ fn confirm_uninstall_dialog(install_dir: &std::path::Path) -> bool {
     const MB_DEFBUTTON2: u32 = 0x0000_0100;
     const IDYES: i32 = 6;
 
-    let msg = format!(
-        "Are you sure you want to uninstall ROBS Studio from:\n{}\n\n\
-         Your profiles, settings, and scene collections in %APPDATA%\\robs will be preserved.",
-        install_dir.display()
-    );
+    let lang = setup_i18n::detect_system_language();
+    let msg = setup_i18n::uninstall_confirm_body(lang, install_dir);
     show_windows_message_box(
-        "Uninstall ROBS Studio",
+        setup_i18n::uninstall_confirm_title(lang),
         &msg,
         MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
     ) == IDYES
@@ -94,19 +93,19 @@ fn show_uninstall_result_dialog(result: &Result<Vec<String>, String>) {
     const MB_ICONINFORMATION: u32 = 0x0000_0040;
     const MB_ICONERROR: u32 = 0x0000_0010;
 
+    let lang = setup_i18n::detect_system_language();
     match result {
         Ok(_) => {
             show_windows_message_box(
-                "ROBS Studio Uninstalled",
-                "ROBS Studio has been completely removed from your computer.\n\n\
-                 Your user configuration and scenes in %APPDATA%\\robs were preserved.",
+                setup_i18n::uninstall_done_title(lang),
+                setup_i18n::uninstall_done_body(lang),
                 MB_OK | MB_ICONINFORMATION,
             );
         }
         Err(err) => {
             show_windows_message_box(
-                "ROBS Studio Uninstall Failed",
-                &format!("Could not finish uninstalling ROBS Studio:\n\n{err}"),
+                setup_i18n::uninstall_failed_title(lang),
+                &setup_i18n::uninstall_failed_body(lang, err),
                 MB_OK | MB_ICONERROR,
             );
         }

@@ -23,6 +23,7 @@ pub mod app;
 pub mod dialogs;
 pub mod docks;
 pub mod hotkeys;
+pub mod i18n;
 pub mod icons;
 pub mod menubar;
 pub mod preview;

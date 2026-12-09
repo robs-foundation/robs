@@ -17,6 +17,7 @@ use robs_core::{
 use robs_sources::SourceRegistry;
 
 use crate::docks::default_dock_state;
+use crate::i18n::{UiLanguage, active_language, tr};
 use crate::icons::{Icon, paint_icon};
 use crate::preview::{MAX_ZOOM_LEVEL, MIN_ZOOM_LEVEL};
 use crate::runtime::StudioRuntime;
@@ -268,7 +269,13 @@ pub fn render_menu_bar(
             .available_release()
             .map(|rel| rel.tag_name.clone())
         {
+            let lang = active_language(ctx);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let pill_text = if lang.is_zh() {
+                    format!("有可用更新 ({tag})")
+                } else {
+                    format!("Update available ({tag})")
+                };
                 let pill_resp = egui::Frame::new()
                     .fill(PRIMARY)
                     .stroke(egui::Stroke::new(1.0, PRIMARY_LIGHTER))
@@ -283,7 +290,7 @@ pub fn render_menu_bar(
                             );
                             paint_icon(ui.painter(), icon_rect, Icon::Import, TEXT);
                             ui.label(
-                                egui::RichText::new(format!("Update available ({tag})"))
+                                egui::RichText::new(pill_text)
                                     .size(11.5)
                                     .strong()
                                     .color(TEXT),
@@ -293,7 +300,10 @@ pub fn render_menu_bar(
                     .response
                     .interact(egui::Sense::click())
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text("Click to review and install the latest ROBS Studio update");
+                    .on_hover_text(tr(
+                        lang,
+                        "Click to review and install the latest ROBS Studio update",
+                    ));
 
                 if pill_resp.clicked() {
                     ui_state.show_updater = true;
@@ -438,42 +448,58 @@ fn render_file_menu(
     runtime: &mut StudioRuntime,
     ui_state: &mut UiState,
 ) {
-    ui.menu_button("File", |ui| {
-        if ui.button("Show Recordings").clicked() {
+    let lang = active_language(ctx);
+    ui.menu_button(tr(lang, "File"), |ui| {
+        if ui.button(tr(lang, "Show Recordings")).clicked() {
             let dir = runtime.recordings_dir();
             match open_folder_in_os(&dir) {
-                Ok(()) => ui_state.set_status(format!("Opened recordings folder: {}", dir.display())),
+                Ok(()) => ui_state.set_status(if lang.is_zh() {
+                    format!("已打开录像文件夹：{}", dir.display())
+                } else {
+                    format!("Opened recordings folder: {}", dir.display())
+                }),
                 Err(err) => ui_state.set_status(err),
             }
             ui.close();
         }
-        if ui.button("Remux Recordings...").clicked() {
+        if ui.button(tr(lang, "Remux Recordings...")).clicked() {
             ui_state.show_remux = true;
             ui.close();
         }
-        if ui.button("Compress Clip to Target Size...").clicked() {
+        if ui
+            .button(tr(lang, "Compress Clip to Target Size..."))
+            .clicked()
+        {
             ui_state.show_clip_compressor = true;
             ui.close();
         }
 
         ui.separator();
 
-        if ui.button("Settings...").clicked() {
+        if ui.button(tr(lang, "Settings...")).clicked() {
             ui_state.show_settings = true;
             ui.close();
         }
-        if ui.button("Show Settings Folder").clicked() {
+        if ui.button(tr(lang, "Show Settings Folder")).clicked() {
             let dir = runtime.config_dir.clone();
             match open_folder_in_os(&dir) {
-                Ok(()) => ui_state.set_status(format!("Opened settings folder: {}", dir.display())),
+                Ok(()) => ui_state.set_status(if lang.is_zh() {
+                    format!("已打开配置文件夹：{}", dir.display())
+                } else {
+                    format!("Opened settings folder: {}", dir.display())
+                }),
                 Err(err) => ui_state.set_status(err),
             }
             ui.close();
         }
-        if ui.button("Show Profile Folder").clicked() {
+        if ui.button(tr(lang, "Show Profile Folder")).clicked() {
             let dir = runtime.active_profile_dir();
             match open_folder_in_os(&dir) {
-                Ok(()) => ui_state.set_status(format!("Opened profile folder: {}", dir.display())),
+                Ok(()) => ui_state.set_status(if lang.is_zh() {
+                    format!("已打开配置文件文件夹：{}", dir.display())
+                } else {
+                    format!("Opened profile folder: {}", dir.display())
+                }),
                 Err(err) => ui_state.set_status(err),
             }
             ui.close();
@@ -481,18 +507,18 @@ fn render_file_menu(
 
         ui.separator();
 
-        if ui.button("Import Legacy OBS Settings...").clicked() {
+        if ui.button(tr(lang, "Import Legacy OBS Settings...")).clicked() {
             ui_state.show_obs_import = true;
             ui.close();
         }
-        if ui.button("Save Scene Collection").clicked() {
-            save_with_status(runtime, ui_state, "Scene collection saved");
+        if ui.button(tr(lang, "Save Scene Collection")).clicked() {
+            save_with_status(runtime, ui_state, tr(lang, "Scene collection saved"));
             ui.close();
         }
 
         ui.separator();
 
-        if ui.button("Exit").clicked() {
+        if ui.button(tr(lang, "Exit")).clicked() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             ui.close();
         }
@@ -538,10 +564,18 @@ fn render_edit_menu(
     let has_copied_transform = ui_state.copied_transform.is_some();
     let has_copied_filters = !ui_state.copied_filters.is_empty();
 
-    ui.menu_button("Edit", |ui| {
+    let lang = active_language(ui.ctx());
+    ui.menu_button(tr(lang, "Edit"), |ui| {
         let undo_text = match &undo_label {
-            Some(label) => format!("Undo {label}"),
-            None => "Undo".to_owned(),
+            Some(label) => {
+                let localized = tr(lang, label);
+                if lang.is_zh() {
+                    format!("撤销 {localized}")
+                } else {
+                    format!("Undo {label}")
+                }
+            }
+            None => tr(lang, "Undo").to_owned(),
         };
         if ui
             .add_enabled(can_undo, egui::Button::new(undo_text).shortcut_text("Ctrl+Z"))
@@ -552,8 +586,15 @@ fn render_edit_menu(
         }
 
         let redo_text = match &redo_label {
-            Some(label) => format!("Redo {label}"),
-            None => "Redo".to_owned(),
+            Some(label) => {
+                let localized = tr(lang, label);
+                if lang.is_zh() {
+                    format!("重做 {localized}")
+                } else {
+                    format!("Redo {label}")
+                }
+            }
+            None => tr(lang, "Redo").to_owned(),
         };
         if ui
             .add_enabled(
@@ -571,7 +612,7 @@ fn render_edit_menu(
         if ui
             .add_enabled(
                 has_selection,
-                egui::Button::new("Copy").shortcut_text("Ctrl+C"),
+                egui::Button::new(tr(lang, "Copy")).shortcut_text("Ctrl+C"),
             )
             .clicked()
         {
@@ -581,7 +622,7 @@ fn render_edit_menu(
         if ui
             .add_enabled(
                 has_copied_items,
-                egui::Button::new("Paste (Reference)").shortcut_text("Ctrl+V"),
+                egui::Button::new(tr(lang, "Paste (Reference)")).shortcut_text("Ctrl+V"),
             )
             .clicked()
         {
@@ -589,14 +630,17 @@ fn render_edit_menu(
             ui.close();
         }
         if ui
-            .add_enabled(has_copied_items, egui::Button::new("Paste (Duplicate)"))
+            .add_enabled(
+                has_copied_items,
+                egui::Button::new(tr(lang, "Paste (Duplicate)")),
+            )
             .clicked()
         {
             paste_items_duplicate(runtime, ui_state);
             ui.close();
         }
         if ui
-            .add_enabled(has_selection, egui::Button::new("Copy Filters"))
+            .add_enabled(has_selection, egui::Button::new(tr(lang, "Copy Filters")))
             .clicked()
         {
             if let Some(src_id) = first_selected_source_id(&runtime.engine.read()) {
@@ -607,7 +651,7 @@ fn render_edit_menu(
         if ui
             .add_enabled(
                 has_selection && has_copied_filters,
-                egui::Button::new("Paste Filters"),
+                egui::Button::new(tr(lang, "Paste Filters")),
             )
             .clicked()
         {
@@ -621,11 +665,11 @@ fn render_edit_menu(
         ui.separator();
 
         // Transform submenu
-        ui.menu_button("Transform", |ui| {
+        ui.menu_button(tr(lang, "Transform"), |ui| {
             if ui
                 .add_enabled(
                     has_selection,
-                    egui::Button::new("Edit Transform...").shortcut_text("Ctrl+E"),
+                    egui::Button::new(tr(lang, "Edit Transform...")).shortcut_text("Ctrl+E"),
                 )
                 .clicked()
             {
@@ -635,7 +679,7 @@ fn render_edit_menu(
             if ui
                 .add_enabled(
                     has_selection,
-                    egui::Button::new("Copy Transform").shortcut_text("Ctrl+Shift+C"),
+                    egui::Button::new(tr(lang, "Copy Transform")).shortcut_text("Ctrl+Shift+C"),
                 )
                 .clicked()
             {
@@ -645,7 +689,7 @@ fn render_edit_menu(
             if ui
                 .add_enabled(
                     has_selection && has_copied_transform,
-                    egui::Button::new("Paste Transform").shortcut_text("Ctrl+Shift+V"),
+                    egui::Button::new(tr(lang, "Paste Transform")).shortcut_text("Ctrl+Shift+V"),
                 )
                 .clicked()
             {
@@ -655,7 +699,7 @@ fn render_edit_menu(
             if ui
                 .add_enabled(
                     has_selection,
-                    egui::Button::new("Reset Transform").shortcut_text("Ctrl+R"),
+                    egui::Button::new(tr(lang, "Reset Transform")).shortcut_text("Ctrl+R"),
                 )
                 .clicked()
             {
@@ -666,21 +710,30 @@ fn render_edit_menu(
             ui.separator();
 
             if ui
-                .add_enabled(has_selection, egui::Button::new("Rotate 90 degrees CW"))
+                .add_enabled(
+                    has_selection,
+                    egui::Button::new(tr(lang, "Rotate 90 degrees CW")),
+                )
                 .clicked()
             {
                 execute_transform(runtime, ui_state, TransformAction::RotateCw90);
                 ui.close();
             }
             if ui
-                .add_enabled(has_selection, egui::Button::new("Rotate 90 degrees CCW"))
+                .add_enabled(
+                    has_selection,
+                    egui::Button::new(tr(lang, "Rotate 90 degrees CCW")),
+                )
                 .clicked()
             {
                 execute_transform(runtime, ui_state, TransformAction::RotateCcw90);
                 ui.close();
             }
             if ui
-                .add_enabled(has_selection, egui::Button::new("Rotate 180 degrees"))
+                .add_enabled(
+                    has_selection,
+                    egui::Button::new(tr(lang, "Rotate 180 degrees")),
+                )
                 .clicked()
             {
                 execute_transform(runtime, ui_state, TransformAction::Rotate180);
@@ -690,14 +743,14 @@ fn render_edit_menu(
             ui.separator();
 
             if ui
-                .add_enabled(has_selection, egui::Button::new("Flip Horizontal"))
+                .add_enabled(has_selection, egui::Button::new(tr(lang, "Flip Horizontal")))
                 .clicked()
             {
                 execute_transform(runtime, ui_state, TransformAction::FlipHorizontal);
                 ui.close();
             }
             if ui
-                .add_enabled(has_selection, egui::Button::new("Flip Vertical"))
+                .add_enabled(has_selection, egui::Button::new(tr(lang, "Flip Vertical")))
                 .clicked()
             {
                 execute_transform(runtime, ui_state, TransformAction::FlipVertical);
@@ -709,7 +762,7 @@ fn render_edit_menu(
             if ui
                 .add_enabled(
                     has_selection,
-                    egui::Button::new("Fit to screen").shortcut_text("Ctrl+F"),
+                    egui::Button::new(tr(lang, "Fit to screen")).shortcut_text("Ctrl+F"),
                 )
                 .clicked()
             {
@@ -719,7 +772,7 @@ fn render_edit_menu(
             if ui
                 .add_enabled(
                     has_selection,
-                    egui::Button::new("Stretch to screen").shortcut_text("Ctrl+S"),
+                    egui::Button::new(tr(lang, "Stretch to screen")).shortcut_text("Ctrl+S"),
                 )
                 .clicked()
             {
@@ -729,7 +782,7 @@ fn render_edit_menu(
             if ui
                 .add_enabled(
                     has_selection,
-                    egui::Button::new("Center to screen").shortcut_text("Ctrl+D"),
+                    egui::Button::new(tr(lang, "Center to screen")).shortcut_text("Ctrl+D"),
                 )
                 .clicked()
             {
@@ -737,14 +790,20 @@ fn render_edit_menu(
                 ui.close();
             }
             if ui
-                .add_enabled(has_selection, egui::Button::new("Center Horizontally"))
+                .add_enabled(
+                    has_selection,
+                    egui::Button::new(tr(lang, "Center Horizontally")),
+                )
                 .clicked()
             {
                 execute_transform(runtime, ui_state, TransformAction::CenterHorizontally);
                 ui.close();
             }
             if ui
-                .add_enabled(has_selection, egui::Button::new("Center Vertically"))
+                .add_enabled(
+                    has_selection,
+                    egui::Button::new(tr(lang, "Center Vertically")),
+                )
                 .clicked()
             {
                 execute_transform(runtime, ui_state, TransformAction::CenterVertically);
@@ -753,11 +812,11 @@ fn render_edit_menu(
         });
 
         // Order submenu
-        ui.menu_button("Order", |ui| {
+        ui.menu_button(tr(lang, "Order"), |ui| {
             if ui
                 .add_enabled(
                     has_selection,
-                    egui::Button::new("Move Up").shortcut_text("Ctrl+Up"),
+                    egui::Button::new(tr(lang, "Move Up")).shortcut_text("Ctrl+Up"),
                 )
                 .clicked()
             {
@@ -767,7 +826,7 @@ fn render_edit_menu(
             if ui
                 .add_enabled(
                     has_selection,
-                    egui::Button::new("Move Down").shortcut_text("Ctrl+Down"),
+                    egui::Button::new(tr(lang, "Move Down")).shortcut_text("Ctrl+Down"),
                 )
                 .clicked()
             {
@@ -780,7 +839,7 @@ fn render_edit_menu(
             if ui
                 .add_enabled(
                     has_selection,
-                    egui::Button::new("Move to Top").shortcut_text("Ctrl+Home"),
+                    egui::Button::new(tr(lang, "Move to Top")).shortcut_text("Ctrl+Home"),
                 )
                 .clicked()
             {
@@ -790,7 +849,7 @@ fn render_edit_menu(
             if ui
                 .add_enabled(
                     has_selection,
-                    egui::Button::new("Move to Bottom").shortcut_text("Ctrl+End"),
+                    egui::Button::new(tr(lang, "Move to Bottom")).shortcut_text("Ctrl+End"),
                 )
                 .clicked()
             {
@@ -802,12 +861,12 @@ fn render_edit_menu(
         ui.separator();
 
         // Preview Scaling submenu
-        ui.menu_button("Preview Scaling", |ui| {
+        ui.menu_button(tr(lang, "Preview Scaling"), |ui| {
             if ui
                 .radio_value(
                     &mut ui_state.preview.scale_mode,
                     PreviewScaleMode::ScaleToWindow,
-                    "Scale to Window",
+                    tr(lang, "Scale to Window"),
                 )
                 .clicked()
             {
@@ -815,21 +874,31 @@ fn render_edit_menu(
                 ui_state.preview.pan_offset = egui::Vec2::ZERO;
                 ui.close();
             }
+            let canvas_label = if lang.is_zh() {
+                format!("画布 ({base_w}x{base_h})")
+            } else {
+                format!("Canvas ({base_w}x{base_h})")
+            };
             if ui
                 .radio_value(
                     &mut ui_state.preview.scale_mode,
                     PreviewScaleMode::Canvas,
-                    format!("Canvas ({base_w}x{base_h})"),
+                    canvas_label,
                 )
                 .clicked()
             {
                 ui.close();
             }
+            let output_label = if lang.is_zh() {
+                format!("输出 ({out_w}x{out_h})")
+            } else {
+                format!("Output ({out_w}x{out_h})")
+            };
             if ui
                 .radio_value(
                     &mut ui_state.preview.scale_mode,
                     PreviewScaleMode::Output,
-                    format!("Output ({out_w}x{out_h})"),
+                    output_label,
                 )
                 .clicked()
             {
@@ -838,36 +907,42 @@ fn render_edit_menu(
 
             ui.separator();
 
-            if ui.button("Zoom In").clicked() {
+            if ui.button(tr(lang, "Zoom In")).clicked() {
                 ui_state.preview.zoom_level = (ui_state.preview.zoom_level + MENU_ZOOM_STEP)
                     .clamp(MIN_ZOOM_LEVEL, MAX_ZOOM_LEVEL);
                 ui.close();
             }
-            if ui.button("Zoom Out").clicked() {
+            if ui.button(tr(lang, "Zoom Out")).clicked() {
                 ui_state.preview.zoom_level = (ui_state.preview.zoom_level - MENU_ZOOM_STEP)
                     .clamp(MIN_ZOOM_LEVEL, MAX_ZOOM_LEVEL);
                 ui.close();
             }
-            if ui.button("Reset Zoom").clicked() {
+            if ui.button(tr(lang, "Reset Zoom")).clicked() {
                 ui_state.preview.zoom_level = 0;
                 ui_state.preview.pan_offset = egui::Vec2::ZERO;
                 ui.close();
             }
         });
 
-        if ui.checkbox(&mut preview_locked, "Lock Preview").changed() {
+        if ui
+            .checkbox(&mut preview_locked, tr(lang, "Lock Preview"))
+            .changed()
+        {
             runtime.engine.write().global.ui.preview_locked = preview_locked;
-            ui_state.set_status(if preview_locked {
-                "Preview locked"
-            } else {
-                "Preview unlocked"
-            });
+            ui_state.set_status(tr(
+                lang,
+                if preview_locked {
+                    "Preview locked"
+                } else {
+                    "Preview unlocked"
+                },
+            ));
             ui.close();
         }
 
         ui.separator();
 
-        if ui.button("Advanced Audio Properties").clicked() {
+        if ui.button(tr(lang, "Advanced Audio Properties")).clicked() {
             ui_state.show_adv_audio = true;
             ui.close();
         }
@@ -909,8 +984,9 @@ fn render_view_menu(
         )
     };
 
-    ui.menu_button("View", |ui| {
-        if ui.button("Reset UI").clicked() {
+    let lang = active_language(ctx);
+    ui.menu_button(tr(lang, "View"), |ui| {
+        if ui.button(tr(lang, "Reset UI")).clicked() {
             ui_state.dock_state = default_dock_state();
             ui_state.preview.scale_mode = PreviewScaleMode::ScaleToWindow;
             ui_state.preview.zoom_level = 0;
@@ -926,20 +1002,23 @@ fn render_view_menu(
                 engine.global.ui.scenes_grid_mode = false;
                 engine.global.ui.side_docks = false;
             }
-            ui_state.set_status("UI layout reset to defaults");
+            ui_state.set_status(tr(lang, "UI layout reset to defaults"));
             ui.close();
         }
 
         let mut fullscreen = ui_state.fullscreen;
         if ui
-            .checkbox(&mut fullscreen, "Fullscreen Interface (F11)")
+            .checkbox(&mut fullscreen, tr(lang, "Fullscreen Interface (F11)"))
             .changed()
         {
             toggle_fullscreen_interface(ctx, ui_state);
             ui.close();
         }
 
-        if ui.checkbox(&mut always_on_top, "Always On Top").changed() {
+        if ui
+            .checkbox(&mut always_on_top, tr(lang, "Always On Top"))
+            .changed()
+        {
             runtime.engine.write().global.always_on_top = always_on_top;
             let level = if always_on_top {
                 egui::WindowLevel::AlwaysOnTop
@@ -947,61 +1026,67 @@ fn render_view_menu(
                 egui::WindowLevel::Normal
             };
             ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
-            ui_state.set_status(if always_on_top {
-                "Window pinned Always On Top"
-            } else {
-                "Window Always On Top disabled"
-            });
+            ui_state.set_status(tr(
+                lang,
+                if always_on_top {
+                    "Window pinned Always On Top"
+                } else {
+                    "Window Always On Top disabled"
+                },
+            ));
             ui.close();
         }
 
         ui.separator();
 
         // Docks submenu shortcut inside View
-        ui.menu_button("Docks", |ui| {
+        ui.menu_button(tr(lang, "Docks"), |ui| {
             render_docks_menu_entries(ui, runtime, ui_state);
         });
 
         // Toolbars submenu
-        ui.menu_button("Toolbars", |ui| {
+        ui.menu_button(tr(lang, "Toolbars"), |ui| {
             if ui
-                .checkbox(&mut show_context_bar, "Source Toolbar")
+                .checkbox(&mut show_context_bar, tr(lang, "Source Toolbar"))
                 .changed()
             {
                 runtime.engine.write().global.ui.show_context_bar = show_context_bar;
                 ui.close();
             }
             if ui
-                .checkbox(&mut show_dock_toolbars, "Dock Toolbars")
+                .checkbox(&mut show_dock_toolbars, tr(lang, "Dock Toolbars"))
                 .changed()
             {
                 runtime.engine.write().global.ui.show_dock_toolbars = show_dock_toolbars;
                 ui.close();
             }
-            if ui.checkbox(&mut show_status_bar, "Status Bar").changed() {
+            if ui
+                .checkbox(&mut show_status_bar, tr(lang, "Status Bar"))
+                .changed()
+            {
                 runtime.engine.write().global.ui.show_status_bar = show_status_bar;
                 ui.close();
             }
         });
 
         if ui
-            .checkbox(&mut show_source_icons, "Source Icons")
+            .checkbox(&mut show_source_icons, tr(lang, "Source Icons"))
             .changed()
         {
             runtime.engine.write().global.ui.show_source_icons = show_source_icons;
             ui.close();
         }
 
-        ui.menu_button("Scene List Mode", |ui| {
+        ui.menu_button(tr(lang, "Scene List Mode"), |ui| {
             if ui
-                .radio_value(&mut scenes_grid_mode, false, "List")
+                .radio_value(&mut scenes_grid_mode, false, tr(lang, "List"))
                 .clicked()
             {
                 runtime.engine.write().global.ui.scenes_grid_mode = false;
                 ui.close();
             }
             if ui
-                .radio_value(&mut scenes_grid_mode, true, "Grid")
+                .radio_value(&mut scenes_grid_mode, true, tr(lang, "Grid"))
                 .clicked()
             {
                 runtime.engine.write().global.ui.scenes_grid_mode = true;
@@ -1009,12 +1094,15 @@ fn render_view_menu(
             }
         });
 
-        if ui.checkbox(&mut show_safe_areas, "Safe Areas").changed() {
+        if ui
+            .checkbox(&mut show_safe_areas, tr(lang, "Safe Areas"))
+            .changed()
+        {
             runtime.engine.write().global.ui.show_safe_areas = show_safe_areas;
             ui.close();
         }
         if ui
-            .checkbox(&mut show_spacing_helpers, "Spacing Helpers")
+            .checkbox(&mut show_spacing_helpers, tr(lang, "Spacing Helpers"))
             .changed()
         {
             runtime.engine.write().global.ui.show_spacing_helpers = show_spacing_helpers;
@@ -1035,12 +1123,12 @@ fn render_view_menu(
 
         ui.separator();
 
-        if ui.button("Open Multiview (Window)").clicked() {
+        if ui.button(tr(lang, "Open Multiview (Window)")).clicked() {
             ui_state.show_multiview = true;
             ui.close();
         }
 
-        if ui.button("Stats").clicked() {
+        if ui.button(tr(lang, "Stats")).clicked() {
             ensure_dock_visible(&mut ui_state.dock_state, DockKind::Stats);
             ui.close();
         }
@@ -1053,33 +1141,46 @@ fn render_docks_menu_entries(
     runtime: &mut StudioRuntime,
     ui_state: &mut UiState,
 ) {
+    let lang = active_language(ui.ctx());
     let (mut docks_locked, mut side_docks) = {
         let ui_cfg = &runtime.engine.read().global.ui;
         (ui_cfg.docks_locked, ui_cfg.side_docks)
     };
 
-    if ui.button("Reset Docks").clicked() {
+    if ui.button(tr(lang, "Reset Docks")).clicked() {
         ui_state.dock_state = default_dock_state();
         runtime.engine.write().global.ui.dock_layout.placements.clear();
-        ui_state.set_status("Dock layout reset to defaults");
+        ui_state.set_status(tr(lang, "Dock layout reset to defaults"));
         ui.close();
     }
-    if ui.checkbox(&mut docks_locked, "Lock Docks").changed() {
+    if ui
+        .checkbox(&mut docks_locked, tr(lang, "Lock Docks"))
+        .changed()
+    {
         runtime.engine.write().global.ui.docks_locked = docks_locked;
-        ui_state.set_status(if docks_locked {
-            "Docks locked"
-        } else {
-            "Docks unlocked"
-        });
+        ui_state.set_status(tr(
+            lang,
+            if docks_locked {
+                "Docks locked"
+            } else {
+                "Docks unlocked"
+            },
+        ));
         ui.close();
     }
-    if ui.checkbox(&mut side_docks, "Full-Height Docks").changed() {
+    if ui
+        .checkbox(&mut side_docks, tr(lang, "Full-Height Docks"))
+        .changed()
+    {
         runtime.engine.write().global.ui.side_docks = side_docks;
-        ui_state.set_status(if side_docks {
-            "Full-Height side docks enabled"
-        } else {
-            "Full-Height side docks disabled"
-        });
+        ui_state.set_status(tr(
+            lang,
+            if side_docks {
+                "Full-Height side docks enabled"
+            } else {
+                "Full-Height side docks disabled"
+            },
+        ));
         ui.close();
     }
 
@@ -1087,7 +1188,7 @@ fn render_docks_menu_entries(
 
     for kind in DockKind::ALL {
         let mut is_open = ui_state.dock_state.find_tab(&kind).is_some();
-        if ui.checkbox(&mut is_open, kind.title()).changed() {
+        if ui.checkbox(&mut is_open, tr(lang, kind.title())).changed() {
             toggle_dock(&mut ui_state.dock_state, kind);
             ui.close();
         }
@@ -1100,7 +1201,8 @@ fn render_docks_menu(
     runtime: &mut StudioRuntime,
     ui_state: &mut UiState,
 ) {
-    ui.menu_button("Docks", |ui| {
+    let lang = active_language(ui.ctx());
+    ui.menu_button(tr(lang, "Docks"), |ui| {
         render_docks_menu_entries(ui, runtime, ui_state);
     });
 }
@@ -1112,15 +1214,16 @@ fn render_profile_menu(
     runtime: &mut StudioRuntime,
     ui_state: &mut UiState,
 ) {
-    ui.menu_button("Profile", |ui| {
+    let lang = active_language(ctx);
+    ui.menu_button(tr(lang, "Profile"), |ui| {
         let active_profile = runtime.engine.read().profile.name.clone();
         let profiles = runtime.list_profiles();
         let can_remove = profiles.len() > 1;
-        if ui.button("New...").clicked() {
+        if ui.button(tr(lang, "New...")).clicked() {
             open_name_prompt(ctx, NamePromptKind::NewProfile, "");
             ui.close();
         }
-        if ui.button("Duplicate...").clicked() {
+        if ui.button(tr(lang, "Duplicate...")).clicked() {
             open_name_prompt(
                 ctx,
                 NamePromptKind::DuplicateProfile,
@@ -1128,54 +1231,76 @@ fn render_profile_menu(
             );
             ui.close();
         }
-        if ui.button("Rename...").clicked() {
+        if ui.button(tr(lang, "Rename...")).clicked() {
             open_name_prompt(ctx, NamePromptKind::RenameProfile, active_profile.clone());
             ui.close();
         }
         if ui
-            .add_enabled(can_remove, egui::Button::new("Remove"))
+            .add_enabled(can_remove, egui::Button::new(tr(lang, "Remove")))
             .clicked()
         {
             match runtime.remove_current_profile() {
                 Ok(()) => {
                     let next_name = runtime.engine.read().profile.name.clone();
-                    ui_state.set_status(format!(
-                        "Removed profile '{active_profile}', switched to '{next_name}'"
-                    ));
+                    ui_state.set_status(if lang.is_zh() {
+                        format!("已移除配置文件“{active_profile}”，已切换至“{next_name}”")
+                    } else {
+                        format!("Removed profile '{active_profile}', switched to '{next_name}'")
+                    });
                 }
-                Err(err) => ui_state.set_status(format!("Failed to remove profile: {err}")),
+                Err(err) => ui_state.set_status(if lang.is_zh() {
+                    format!("移除配置文件失败：{err}")
+                } else {
+                    format!("Failed to remove profile: {err}")
+                }),
             }
             ui.close();
         }
 
         ui.separator();
 
-        if ui.button("Import...").clicked() {
+        if ui.button(tr(lang, "Import...")).clicked() {
             if let Some(src_path) = rfd::FileDialog::new()
-                .add_filter("ROBS Profile (TOML)", &["toml"])
+                .add_filter(tr(lang, "ROBS Profile (TOML)"), &["toml"])
                 .pick_file()
             {
                 match import_profile_from_file(runtime, &src_path) {
-                    Ok(name) => ui_state.set_status(format!("Imported profile '{name}'")),
-                    Err(err) => ui_state.set_status(format!("Profile import failed: {err}")),
+                    Ok(name) => ui_state.set_status(if lang.is_zh() {
+                        format!("已导入配置文件“{name}”")
+                    } else {
+                        format!("Imported profile '{name}'")
+                    }),
+                    Err(err) => ui_state.set_status(if lang.is_zh() {
+                        format!("配置文件导入失败：{err}")
+                    } else {
+                        format!("Profile import failed: {err}")
+                    }),
                 }
             }
             ui.close();
         }
-        if ui.button("Export...").clicked() {
+        if ui.button(tr(lang, "Export...")).clicked() {
             let suggested = format!("{}.toml", sanitize_export_stem(&active_profile));
             if let Some(dst_path) = rfd::FileDialog::new()
-                .add_filter("ROBS Profile (TOML)", &["toml"])
+                .add_filter(tr(lang, "ROBS Profile (TOML)"), &["toml"])
                 .set_file_name(&suggested)
                 .save_file()
             {
                 let res = runtime.engine.read().save_profile(&dst_path);
                 match res {
-                    Ok(()) => ui_state.set_status(format!(
-                        "Exported profile '{active_profile}' to {}",
-                        dst_path.display()
-                    )),
-                    Err(err) => ui_state.set_status(format!("Profile export failed: {err}")),
+                    Ok(()) => ui_state.set_status(if lang.is_zh() {
+                        format!("已导出配置文件“{active_profile}”至 {}", dst_path.display())
+                    } else {
+                        format!(
+                            "Exported profile '{active_profile}' to {}",
+                            dst_path.display()
+                        )
+                    }),
+                    Err(err) => ui_state.set_status(if lang.is_zh() {
+                        format!("配置文件导出失败：{err}")
+                    } else {
+                        format!("Profile export failed: {err}")
+                    }),
                 }
             }
             ui.close();
@@ -1188,9 +1313,17 @@ fn render_profile_menu(
             if ui.radio(is_active, name).clicked() {
                 if !is_active {
                     match runtime.switch_profile(name) {
-                        Ok(()) => ui_state.set_status(format!("Switched to profile '{name}'")),
+                        Ok(()) => ui_state.set_status(if lang.is_zh() {
+                            format!("已切换至配置文件“{name}”")
+                        } else {
+                            format!("Switched to profile '{name}'")
+                        }),
                         Err(err) => {
-                            ui_state.set_status(format!("Failed to switch profile: {err}"));
+                            ui_state.set_status(if lang.is_zh() {
+                                format!("切换配置文件失败：{err}")
+                            } else {
+                                format!("Failed to switch profile: {err}")
+                            });
                         }
                     }
                 }
@@ -1207,15 +1340,16 @@ fn render_scene_collection_menu(
     runtime: &mut StudioRuntime,
     ui_state: &mut UiState,
 ) {
-    ui.menu_button("Scene Collection", |ui| {
+    let lang = active_language(ctx);
+    ui.menu_button(tr(lang, "Scene Collection"), |ui| {
         let active_collection = runtime.engine.read().collection.name.clone();
         let collections = runtime.list_scene_collections();
         let can_remove = collections.len() > 1;
-        if ui.button("New...").clicked() {
+        if ui.button(tr(lang, "New...")).clicked() {
             open_name_prompt(ctx, NamePromptKind::NewCollection, "");
             ui.close();
         }
-        if ui.button("Duplicate...").clicked() {
+        if ui.button(tr(lang, "Duplicate...")).clicked() {
             open_name_prompt(
                 ctx,
                 NamePromptKind::DuplicateCollection,
@@ -1223,7 +1357,7 @@ fn render_scene_collection_menu(
             );
             ui.close();
         }
-        if ui.button("Rename...").clicked() {
+        if ui.button(tr(lang, "Rename...")).clicked() {
             open_name_prompt(
                 ctx,
                 NamePromptKind::RenameCollection,
@@ -1232,69 +1366,100 @@ fn render_scene_collection_menu(
             ui.close();
         }
         if ui
-            .add_enabled(can_remove, egui::Button::new("Remove"))
+            .add_enabled(can_remove, egui::Button::new(tr(lang, "Remove")))
             .clicked()
         {
             match runtime.remove_current_collection() {
                 Ok(()) => {
                     let next_name = runtime.engine.read().collection.name.clone();
-                    ui_state.set_status(format!(
-                        "Removed collection '{active_collection}', switched to '{next_name}'"
-                    ));
+                    ui_state.set_status(if lang.is_zh() {
+                        format!("已移除场景集合“{active_collection}”，已切换至“{next_name}”")
+                    } else {
+                        format!(
+                            "Removed collection '{active_collection}', switched to '{next_name}'"
+                        )
+                    });
                 }
-                Err(err) => ui_state.set_status(format!("Failed to remove collection: {err}")),
+                Err(err) => ui_state.set_status(if lang.is_zh() {
+                    format!("移除场景集合失败：{err}")
+                } else {
+                    format!("Failed to remove collection: {err}")
+                }),
             }
             ui.close();
         }
 
         ui.separator();
 
-        if ui.button("Import...").clicked() {
+        if ui.button(tr(lang, "Import...")).clicked() {
             if let Some(src_path) = rfd::FileDialog::new()
-                .add_filter("ROBS Scene Collection (JSON)", &["json"])
+                .add_filter(tr(lang, "ROBS Scene Collection (JSON)"), &["json"])
                 .pick_file()
             {
                 match import_collection_from_file(runtime, &src_path) {
-                    Ok(name) => ui_state.set_status(format!("Imported scene collection '{name}'")),
-                    Err(err) => ui_state.set_status(format!("Collection import failed: {err}")),
+                    Ok(name) => ui_state.set_status(if lang.is_zh() {
+                        format!("已导入场景集合“{name}”")
+                    } else {
+                        format!("Imported scene collection '{name}'")
+                    }),
+                    Err(err) => ui_state.set_status(if lang.is_zh() {
+                        format!("场景集合导入失败：{err}")
+                    } else {
+                        format!("Collection import failed: {err}")
+                    }),
                 }
             }
             ui.close();
         }
-        if ui.button("Export...").clicked() {
+        if ui.button(tr(lang, "Export...")).clicked() {
             let suggested = format!("{}.json", sanitize_export_stem(&active_collection));
             if let Some(dst_path) = rfd::FileDialog::new()
-                .add_filter("ROBS Scene Collection (JSON)", &["json"])
+                .add_filter(tr(lang, "ROBS Scene Collection (JSON)"), &["json"])
                 .set_file_name(&suggested)
                 .save_file()
             {
                 let res = runtime.engine.read().save_collection(&dst_path);
                 match res {
-                    Ok(()) => ui_state.set_status(format!(
-                        "Exported collection '{active_collection}' to {}",
-                        dst_path.display()
-                    )),
-                    Err(err) => ui_state.set_status(format!("Collection export failed: {err}")),
+                    Ok(()) => ui_state.set_status(if lang.is_zh() {
+                        format!(
+                            "已导出场景集合“{active_collection}”至 {}",
+                            dst_path.display()
+                        )
+                    } else {
+                        format!(
+                            "Exported collection '{active_collection}' to {}",
+                            dst_path.display()
+                        )
+                    }),
+                    Err(err) => ui_state.set_status(if lang.is_zh() {
+                        format!("场景集合导出失败：{err}")
+                    } else {
+                        format!("Collection export failed: {err}")
+                    }),
                 }
             }
             ui.close();
         }
-        if ui.button("Import from OBS Studio...").clicked() {
+        if ui.button(tr(lang, "Import from OBS Studio...")).clicked() {
             ui_state.show_obs_import = true;
             ui.close();
         }
 
         ui.separator();
 
-        if ui.button("Show Missing Files").clicked() {
+        if ui.button(tr(lang, "Show Missing Files")).clicked() {
             ui_state.show_missing_files = true;
             ui.close();
         }
-        if ui.button("Save Collection").clicked() {
+        if ui.button(tr(lang, "Save Collection")).clicked() {
             save_with_status(
                 runtime,
                 ui_state,
-                format!("Collection '{active_collection}' saved"),
+                if lang.is_zh() {
+                    format!("场景集合“{active_collection}”已保存")
+                } else {
+                    format!("Collection '{active_collection}' saved")
+                },
             );
             ui.close();
         }
@@ -1306,11 +1471,17 @@ fn render_scene_collection_menu(
             if ui.radio(is_active, name).clicked() {
                 if !is_active {
                     match runtime.switch_scene_collection(name) {
-                        Ok(()) => ui_state.set_status(format!(
-                            "Switched to scene collection '{name}'"
-                        )),
+                        Ok(()) => ui_state.set_status(if lang.is_zh() {
+                            format!("已切换至场景集合“{name}”")
+                        } else {
+                            format!("Switched to scene collection '{name}'")
+                        }),
                         Err(err) => {
-                            ui_state.set_status(format!("Failed to switch collection: {err}"));
+                            ui_state.set_status(if lang.is_zh() {
+                                format!("切换场景集合失败：{err}")
+                            } else {
+                                format!("Failed to switch collection: {err}")
+                            });
                         }
                     }
                 }
@@ -1326,37 +1497,44 @@ fn render_tools_menu(
     runtime: &mut StudioRuntime,
     ui_state: &mut UiState,
 ) {
-    ui.menu_button("Tools", |ui| {
-        if ui.button("Auto-Configuration Wizard...").clicked() {
+    let lang = active_language(ui.ctx());
+    ui.menu_button(tr(lang, "Tools"), |ui| {
+        if ui.button(tr(lang, "Auto-Configuration Wizard...")).clicked() {
             ui_state.show_auto_config = true;
             ui.close();
         }
-        if ui.button("Output Timer...").clicked() {
+        if ui.button(tr(lang, "Output Timer...")).clicked() {
             ui_state.show_output_timer = true;
             ui.close();
         }
-        if ui.button("Automatic Scene Switcher...").clicked() {
+        if ui.button(tr(lang, "Automatic Scene Switcher...")).clicked() {
             ui_state.show_scene_switcher = true;
             ui.close();
         }
-        if ui.button("Compress Clip to Target Size...").clicked() {
+        if ui
+            .button(tr(lang, "Compress Clip to Target Size..."))
+            .clicked()
+        {
             ui_state.show_clip_compressor = true;
             ui.close();
         }
 
         ui.separator();
 
-        if ui.button("WebSocket Server Settings...").clicked() {
+        if ui.button(tr(lang, "WebSocket Server Settings...")).clicked() {
             ui_state.settings_tab = SettingsTab::Advanced;
             ui_state.show_settings = true;
             ui.close();
         }
 
-        let ws_label = if runtime.websocket_running {
-            "Stop WebSocket Server"
-        } else {
-            "Start WebSocket Server"
-        };
+        let ws_label = tr(
+            lang,
+            if runtime.websocket_running {
+                "Stop WebSocket Server"
+            } else {
+                "Start WebSocket Server"
+            },
+        );
         if ui.button(ws_label).clicked() {
             match runtime.toggle_websocket_server() {
                 Ok(true) => {
@@ -1364,28 +1542,38 @@ fn render_tools_menu(
                         .websocket_addr
                         .as_deref()
                         .unwrap_or("127.0.0.1:4455");
-                    ui_state.set_status(format!("WebSocket server started on {addr}"));
+                    ui_state.set_status(if lang.is_zh() {
+                        format!("WebSocket 服务器已启动：{addr}")
+                    } else {
+                        format!("WebSocket server started on {addr}")
+                    });
                 }
                 Ok(false) => {
-                    ui_state.set_status("WebSocket server stopped");
+                    ui_state.set_status(tr(lang, "WebSocket server stopped"));
                 }
                 Err(err) => {
-                    ui_state.set_status(format!("WebSocket error: {err}"));
+                    ui_state.set_status(if lang.is_zh() {
+                        format!("WebSocket 错误：{err}")
+                    } else {
+                        format!("WebSocket error: {err}")
+                    });
                 }
             }
             ui.close();
         }
 
         let mcp_label = if runtime.mcp_running {
-            format!(
-                "Stop MCP Server ({})",
-                runtime
-                    .mcp_addr
-                    .as_deref()
-                    .unwrap_or("127.0.0.1:4456")
-            )
+            let addr = runtime
+                .mcp_addr
+                .as_deref()
+                .unwrap_or("127.0.0.1:4456");
+            if lang.is_zh() {
+                format!("停止 MCP 服务器 ({addr})")
+            } else {
+                format!("Stop MCP Server ({addr})")
+            }
         } else {
-            "Start MCP Server (AI Control)".to_owned()
+            tr(lang, "Start MCP Server (AI Control)").to_owned()
         };
         if ui.button(mcp_label).clicked() {
             match runtime.toggle_mcp_server() {
@@ -1394,24 +1582,32 @@ fn render_tools_menu(
                         .mcp_addr
                         .as_deref()
                         .unwrap_or("127.0.0.1:4456");
-                    ui_state.set_status(format!(
-                        "MCP server listening on http://{addr}/mcp (Bearer token required — copy via Tools menu)"
-                    ));
+                    ui_state.set_status(if lang.is_zh() {
+                        format!("MCP 服务器正在监听 http://{addr}/mcp（需要 Bearer 令牌，可在“工具”菜单复制）")
+                    } else {
+                        format!(
+                            "MCP server listening on http://{addr}/mcp (Bearer token required — copy via Tools menu)"
+                        )
+                    });
                 }
                 Ok(false) => {
-                    ui_state.set_status("MCP server stopped");
+                    ui_state.set_status(tr(lang, "MCP server stopped"));
                 }
                 Err(err) => {
-                    ui_state.set_status(format!("MCP server error: {err}"));
+                    ui_state.set_status(if lang.is_zh() {
+                        format!("MCP 服务器错误：{err}")
+                    } else {
+                        format!("MCP server error: {err}")
+                    });
                 }
             }
             ui.close();
         }
         if runtime.mcp_running {
             if let Some(token) = runtime.mcp_token.clone() {
-                if ui.button("Copy MCP Bearer Token").clicked() {
+                if ui.button(tr(lang, "Copy MCP Bearer Token")).clicked() {
                     ui.ctx().copy_text(token);
-                    ui_state.set_status("MCP Bearer token copied to clipboard");
+                    ui_state.set_status(tr(lang, "MCP Bearer token copied to clipboard"));
                     ui.close();
                 }
             }
@@ -1419,9 +1615,9 @@ fn render_tools_menu(
 
         ui.separator();
 
-        if ui.button("Reset Telemetry Stats").clicked() {
+        if ui.button(tr(lang, "Reset Telemetry Stats")).clicked() {
             runtime.reset_stats();
-            ui_state.set_status("Telemetry stats reset");
+            ui_state.set_status(tr(lang, "Telemetry stats reset"));
             ui.close();
         }
     });
@@ -1434,38 +1630,43 @@ fn render_help_menu(
     runtime: &StudioRuntime,
     ui_state: &mut UiState,
 ) {
-    ui.menu_button("Help", |ui| {
-        if ui.button("Help Portal").clicked() {
+    let lang = active_language(ctx);
+    ui.menu_button(tr(lang, "Help"), |ui| {
+        if ui.button(tr(lang, "Help Portal")).clicked() {
             ctx.open_url(egui::OpenUrl::new_tab(
                 "https://github.com/robs-foundation/robs#readme",
             ));
             ui.close();
         }
-        if ui.button("Visit Website").clicked() {
+        if ui.button(tr(lang, "Visit Website")).clicked() {
             ctx.open_url(egui::OpenUrl::new_tab(
                 "https://github.com/robs-foundation/robs",
             ));
             ui.close();
         }
 
-        ui.menu_button("Log Files", |ui| {
-            if ui.button("Show Log Files").clicked() {
+        ui.menu_button(tr(lang, "Log Files"), |ui| {
+            if ui.button(tr(lang, "Show Log Files")).clicked() {
                 let logs_dir = runtime.config_dir.join("logs");
                 match open_folder_in_os(&logs_dir) {
                     Ok(()) => {
-                        ui_state.set_status(format!("Opened log folder: {}", logs_dir.display()));
+                        ui_state.set_status(if lang.is_zh() {
+                            format!("已打开日志文件夹：{}", logs_dir.display())
+                        } else {
+                            format!("Opened log folder: {}", logs_dir.display())
+                        });
                     }
                     Err(err) => ui_state.set_status(err),
                 }
                 ui.close();
             }
-            if ui.button("View Current Log").clicked() {
+            if ui.button(tr(lang, "View Current Log")).clicked() {
                 ui_state.show_log_viewer = true;
                 ui.close();
             }
         });
 
-        if ui.button("Check for Updates...").clicked() {
+        if ui.button(tr(lang, "Check for Updates...")).clicked() {
             ui_state.show_updater = true;
             ui_state.updater.check_for_updates(false);
             ui.close();
@@ -1473,7 +1674,7 @@ fn render_help_menu(
 
         ui.separator();
 
-        if ui.button("About ROBS").clicked() {
+        if ui.button(tr(lang, "About ROBS")).clicked() {
             ui_state.show_about = true;
             ui.close();
         }
@@ -1505,11 +1706,16 @@ pub fn copy_selected_items(runtime: &StudioRuntime, ui_state: &mut UiState) -> u
 
     let count = copied.len();
     if count > 0 {
+        let lang = UiLanguage::from_code(&runtime.engine.read().global.language);
         ui_state.copied_items = copied;
-        ui_state.set_status(format!(
-            "Copied {count} {}",
-            if count == 1 { "source" } else { "sources" }
-        ));
+        ui_state.set_status(if lang.is_zh() {
+            format!("已复制 {count} 个来源")
+        } else {
+            format!(
+                "Copied {count} {}",
+                if count == 1 { "source" } else { "sources" }
+            )
+        });
     }
     count
 }
@@ -1530,10 +1736,15 @@ pub fn paste_items_reference(runtime: &mut StudioRuntime, ui_state: &mut UiState
     };
 
     if pasted > 0 {
-        ui_state.set_status(format!(
-            "Pasted {pasted} {} (Reference)",
-            if pasted == 1 { "source" } else { "sources" }
-        ));
+        let lang = UiLanguage::from_code(&runtime.engine.read().global.language);
+        ui_state.set_status(if lang.is_zh() {
+            format!("已粘贴 {pasted} 个来源（引用）")
+        } else {
+            format!(
+                "Pasted {pasted} {} (Reference)",
+                if pasted == 1 { "source" } else { "sources" }
+            )
+        });
     }
     pasted
 }
@@ -1626,10 +1837,15 @@ pub fn paste_items_duplicate(runtime: &mut StudioRuntime, ui_state: &mut UiState
     }
 
     if pasted > 0 {
-        ui_state.set_status(format!(
-            "Pasted {pasted} {} (Duplicate)",
-            if pasted == 1 { "source" } else { "sources" }
-        ));
+        let lang = UiLanguage::from_code(&runtime.engine.read().global.language);
+        ui_state.set_status(if lang.is_zh() {
+            format!("已粘贴 {pasted} 个来源（副本）")
+        } else {
+            format!(
+                "Pasted {pasted} {} (Duplicate)",
+                if pasted == 1 { "source" } else { "sources" }
+            )
+        });
     }
     pasted
 }
@@ -1726,8 +1942,9 @@ pub fn copy_selected_transform(runtime: &StudioRuntime, ui_state: &mut UiState) 
     };
 
     if let Some(transform) = tf {
+        let lang = UiLanguage::from_code(&runtime.engine.read().global.language);
         ui_state.copied_transform = Some(transform);
-        ui_state.set_status("Copied transform");
+        ui_state.set_status(lang.pick("Copied transform", "已复制变换"));
         true
     } else {
         false
@@ -1748,7 +1965,8 @@ pub fn paste_transform_to_selected(runtime: &mut StudioRuntime, ui_state: &mut U
     };
 
     if updated > 0 {
-        ui_state.set_status("Pasted transform");
+        let lang = UiLanguage::from_code(&runtime.engine.read().global.language);
+        ui_state.set_status(lang.pick("Pasted transform", "已粘贴变换"));
     }
     updated
 }
@@ -1802,14 +2020,19 @@ pub fn copy_source_filters(
     };
 
     let count = filters.len();
+    let lang = UiLanguage::from_code(&runtime.engine.read().global.language);
     ui_state.copied_filters = filters;
     if count > 0 {
-        ui_state.set_status(format!(
-            "Copied {count} {}",
-            if count == 1 { "filter" } else { "filters" }
-        ));
+        ui_state.set_status(if lang.is_zh() {
+            format!("已复制 {count} 个滤镜")
+        } else {
+            format!(
+                "Copied {count} {}",
+                if count == 1 { "filter" } else { "filters" }
+            )
+        });
     } else {
-        ui_state.set_status("Source has no filters to copy");
+        ui_state.set_status(lang.pick("Source has no filters to copy", "该来源没有可复制的滤镜"));
     }
     count
 }
@@ -1838,10 +2061,15 @@ pub fn paste_source_filters(
     }
 
     if added > 0 {
-        ui_state.set_status(format!(
-            "Pasted {added} {}",
-            if added == 1 { "filter" } else { "filters" }
-        ));
+        let lang = UiLanguage::from_code(&runtime.engine.read().global.language);
+        ui_state.set_status(if lang.is_zh() {
+            format!("已粘贴 {added} 个滤镜")
+        } else {
+            format!(
+                "Pasted {added} {}",
+                if added == 1 { "filter" } else { "filters" }
+            )
+        });
     }
     added
 }
@@ -1899,10 +2127,15 @@ pub fn remove_selected_items(runtime: &mut StudioRuntime, ui_state: &mut UiState
     };
 
     if removed > 0 {
-        ui_state.set_status(format!(
-            "Removed {removed} {}",
-            if removed == 1 { "source" } else { "sources" }
-        ));
+        let lang = UiLanguage::from_code(&runtime.engine.read().global.language);
+        ui_state.set_status(if lang.is_zh() {
+            format!("已移除 {removed} 个来源")
+        } else {
+            format!(
+                "Removed {removed} {}",
+                if removed == 1 { "source" } else { "sources" }
+            )
+        });
     }
     removed
 }
@@ -2078,36 +2311,63 @@ fn import_collection_from_file(
 
 /// Toggles fullscreen viewport state and updates `ui_state.fullscreen`.
 fn toggle_fullscreen_interface(ctx: &egui::Context, ui_state: &mut UiState) {
+    let lang = active_language(ctx);
     ui_state.fullscreen = !ui_state.fullscreen;
     ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(ui_state.fullscreen));
-    ui_state.set_status(if ui_state.fullscreen {
-        "Entered fullscreen interface"
-    } else {
-        "Exited fullscreen interface"
-    });
+    ui_state.set_status(tr(
+        lang,
+        if ui_state.fullscreen {
+            "Entered fullscreen interface"
+        } else {
+            "Exited fullscreen interface"
+        },
+    ));
 }
 
 /// Saves profile, global config, and scene collection and posts a status bar notification.
 fn save_with_status(runtime: &StudioRuntime, ui_state: &mut UiState, ok_msg: impl Into<String>) {
+    let lang = UiLanguage::from_code(&runtime.engine.read().global.language);
     match runtime.save_all() {
         Ok(()) => ui_state.set_status(ok_msg),
-        Err(err) => ui_state.set_status(format!("Save failed: {err}")),
+        Err(err) => ui_state.set_status(if lang.is_zh() {
+            format!("保存失败：{err}")
+        } else {
+            format!("Save failed: {err}")
+        }),
     }
 }
 
 /// Performs an engine undo and reports the reverted action label in the status bar.
 fn execute_undo(runtime: &mut StudioRuntime, ui_state: &mut UiState) {
-    let undone = runtime.engine.write().undo();
+    let (undone, lang) = {
+        let mut eng = runtime.engine.write();
+        let lang = UiLanguage::from_code(&eng.global.language);
+        (eng.undo(), lang)
+    };
     if let Some(label) = undone {
-        ui_state.set_status(format!("Undid: {label}"));
+        let localized = tr(lang, &label);
+        ui_state.set_status(if lang.is_zh() {
+            format!("已撤销：{localized}")
+        } else {
+            format!("Undid: {label}")
+        });
     }
 }
 
 /// Performs an engine redo and reports the reapplied action label in the status bar.
 fn execute_redo(runtime: &mut StudioRuntime, ui_state: &mut UiState) {
-    let redone = runtime.engine.write().redo();
+    let (redone, lang) = {
+        let mut eng = runtime.engine.write();
+        let lang = UiLanguage::from_code(&eng.global.language);
+        (eng.redo(), lang)
+    };
     if let Some(label) = redone {
-        ui_state.set_status(format!("Redid: {label}"));
+        let localized = tr(lang, &label);
+        ui_state.set_status(if lang.is_zh() {
+            format!("已重做：{localized}")
+        } else {
+            format!("Redid: {label}")
+        });
     }
 }
 
@@ -2117,20 +2377,22 @@ fn execute_transform(
     ui_state: &mut UiState,
     action: TransformAction,
 ) {
-    let updated = {
+    let (updated, lang) = {
         let mut engine = runtime.engine.write();
-        apply_transform_action(&mut engine, action)
+        let lang = UiLanguage::from_code(&engine.global.language);
+        (apply_transform_action(&mut engine, action), lang)
     };
     if updated > 0 {
-        ui_state.set_status(action.status_label());
+        ui_state.set_status(tr(lang, action.status_label()));
     }
 }
 
 /// Applies `movement` to selected items in the active edit scene and updates status.
 fn execute_order_move(runtime: &mut StudioRuntime, ui_state: &mut UiState, movement: OrderMove) {
-    let moved = {
+    let (moved, lang) = {
         let mut engine = runtime.engine.write();
-        apply_order_move(&mut engine, movement)
+        let lang = UiLanguage::from_code(&engine.global.language);
+        (apply_order_move(&mut engine, movement), lang)
     };
     if moved > 0 {
         let msg = match movement {
@@ -2139,7 +2401,7 @@ fn execute_order_move(runtime: &mut StudioRuntime, ui_state: &mut UiState, movem
             OrderMove::Top => "Moved source to top",
             OrderMove::Bottom => "Moved source to bottom",
         };
-        ui_state.set_status(msg);
+        ui_state.set_status(tr(lang, msg));
     }
 }
 

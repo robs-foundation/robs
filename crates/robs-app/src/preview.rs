@@ -44,6 +44,7 @@ use crate::dialogs::properties::{
     color_byte_order_for_source, default_settings_for_source_type, pack_color, unpack_color,
 };
 use crate::docks::sources::next_unique_source_name;
+use crate::i18n::{UiLanguage, active_language, tr, tr_target_label};
 use crate::icons::{Icon, icon_for_source_type, inline_icon_button, paint_icon};
 use crate::runtime::StudioRuntime;
 use crate::state::{PreviewDrag, PreviewScaleMode, PreviewState, UiState};
@@ -523,6 +524,7 @@ fn render_disabled_preview_overlay(
         egui::Sense::hover(),
     );
 
+    let lang = active_language(ui.ctx());
     let pal = active_palette(ui.ctx());
     let painter = ui.painter().with_clip_rect(viewport_rect);
     painter.rect_filled(viewport_rect, egui::CornerRadius::ZERO, pal.bg_preview);
@@ -534,12 +536,15 @@ fn render_disabled_preview_overlay(
     );
     bg_resp.context_menu(|ui| {
         let mut enabled = runtime.engine.read().global.ui.preview_enabled;
-        if ui.checkbox(&mut enabled, "Enable Preview").changed() {
+        if ui
+            .checkbox(&mut enabled, tr(lang, "Enable Preview"))
+            .changed()
+        {
             runtime.engine.write().global.ui.preview_enabled = enabled;
             ui_state.set_status(if enabled {
-                "Preview enabled"
+                tr(lang, "Preview enabled")
             } else {
-                "Preview disabled"
+                tr(lang, "Preview disabled")
             });
             ui.close();
         }
@@ -556,13 +561,13 @@ fn render_disabled_preview_overlay(
     );
     center_ui.vertical_centered(|ui| {
         ui.label(
-            egui::RichText::new("Preview is currently disabled")
+            egui::RichText::new(tr(lang, "Preview is currently disabled"))
                 .color(pal.text_muted)
                 .size(14.0),
         );
         ui.add_space(10.0);
         let enable_btn = egui::Button::new(
-            egui::RichText::new("Enable Preview")
+            egui::RichText::new(tr(lang, "Enable Preview"))
                 .color(pal.text_on_primary)
                 .strong(),
         )
@@ -570,7 +575,7 @@ fn render_disabled_preview_overlay(
         .min_size(egui::vec2(132.0, 28.0));
         if ui.add(enable_btn).clicked() {
             runtime.engine.write().global.ui.preview_enabled = true;
-            ui_state.set_status("Preview enabled");
+            ui_state.set_status(tr(lang, "Preview enabled"));
         }
     });
 }
@@ -583,6 +588,7 @@ fn render_studio_mode_viewports(
     ui_state: &mut UiState,
     portrait: bool,
 ) {
+    let lang = active_language(ui.ctx());
     let (preview_scene_id, program_scene_id, preview_name, program_name, is_live) = {
         let eng = runtime.engine.read();
         let prev_id = eng
@@ -593,13 +599,23 @@ fn render_studio_mode_viewports(
         let prev_name = prev_id
             .and_then(|id| eng.get_scene(id))
             .map(|s| s.name.clone())
-            .unwrap_or_else(|| "None".to_owned());
+            .unwrap_or_else(|| tr(lang, "None").to_owned());
         let prog_name = prog_id
             .and_then(|id| eng.get_scene(id))
             .map(|s| s.name.clone())
-            .unwrap_or_else(|| "None".to_owned());
+            .unwrap_or_else(|| tr(lang, "None").to_owned());
         let live = eng.streaming || eng.recording;
         (prev_id, prog_id, prev_name, prog_name, live)
+    };
+    let preview_title = if lang.is_zh() {
+        format!("预览：{preview_name}")
+    } else {
+        format!("Preview: {preview_name}")
+    };
+    let program_title = if lang.is_zh() {
+        format!("节目：{program_name}")
+    } else {
+        format!("Program: {program_name}")
     };
 
     let preview_tex = runtime.preview_tex_id;
@@ -616,7 +632,7 @@ fn render_studio_mode_viewports(
         ui.vertical(|ui| {
             // Top: Preview Pane.
             ui.allocate_ui(egui::vec2(avail.x, pane_h), |ui| {
-                render_pane_header(ui, &format!("Preview: {preview_name}"), false, header_h);
+                render_pane_header(ui, &preview_title, false, header_h);
                 render_interactive_canvas(
                     ui,
                     runtime,
@@ -634,7 +650,7 @@ fn render_studio_mode_viewports(
 
             // Bottom: Program Pane (read-only).
             ui.allocate_ui(egui::vec2(avail.x, pane_h), |ui| {
-                render_pane_header(ui, &format!("Program: {program_name}"), is_live, header_h);
+                render_pane_header(ui, &program_title, is_live, header_h);
                 render_readonly_program_canvas(ui, runtime, program_scene_id, program_tex);
             });
         });
@@ -652,7 +668,7 @@ fn render_studio_mode_viewports(
                 |ui| {
                     ui.set_min_size(egui::vec2(pane_w, pane_h));
                     ui.set_max_size(egui::vec2(pane_w, pane_h));
-                    render_pane_header(ui, &format!("Preview: {preview_name}"), false, header_h);
+                    render_pane_header(ui, &preview_title, false, header_h);
                     render_interactive_canvas(
                         ui,
                         runtime,
@@ -682,7 +698,7 @@ fn render_studio_mode_viewports(
                 |ui| {
                     ui.set_min_size(egui::vec2(pane_w, pane_h));
                     ui.set_max_size(egui::vec2(pane_w, pane_h));
-                    render_pane_header(ui, &format!("Program: {program_name}"), is_live, header_h);
+                    render_pane_header(ui, &program_title, is_live, header_h);
                     render_readonly_program_canvas(ui, runtime, program_scene_id, program_tex);
                 },
             );
@@ -728,6 +744,7 @@ fn render_studio_transition_controls(
     ui_state: &mut UiState,
     horizontal_strip: bool,
 ) {
+    let lang = active_language(ui.ctx());
     let pal = active_palette(ui.ctx());
     let tbar_mem_id = egui::Id::unique("robs_studio_tbar_value");
     let (active_progress, has_manual_tbar) = {
@@ -755,7 +772,7 @@ fn render_studio_transition_controls(
             if horizontal_strip {
                 ui.horizontal_centered(|ui| {
                     let tr_btn = egui::Button::new(
-                        egui::RichText::new("Transition")
+                        egui::RichText::new(tr(lang, "Transition"))
                             .color(pal.text_on_primary)
                             .strong(),
                     )
@@ -764,11 +781,11 @@ fn render_studio_transition_controls(
                         trigger_transition_with_swap(runtime, ui_state.studio_swap_scenes);
                     }
 
-                    ui.checkbox(&mut ui_state.studio_swap_scenes, "Swap Scenes");
+                    ui.checkbox(&mut ui_state.studio_swap_scenes, tr(lang, "Swap Scenes"));
 
                     let quick_list = ui_state.quick_transitions.clone();
                     for (name, type_id, duration_ms) in &quick_list {
-                        if ui.button(name).clicked() {
+                        if ui.button(tr(lang, name)).clicked() {
                             trigger_quick_transition(
                                 runtime,
                                 type_id,
@@ -779,14 +796,18 @@ fn render_studio_transition_controls(
                     }
 
                     ui.separator();
-                    ui.label(egui::RichText::new("T-Bar").color(pal.text_muted).size(11.0));
+                    ui.label(
+                        egui::RichText::new(tr(lang, "T-Bar"))
+                            .color(pal.text_muted)
+                            .size(11.0),
+                    );
                     render_tbar_slider(ui, runtime, ui_state, &mut tbar_value, tbar_mem_id, false);
                 });
             } else {
                 ui.vertical_centered_justified(|ui| {
                     ui.add_space(4.0);
                     let tr_btn = egui::Button::new(
-                        egui::RichText::new("Transition")
+                        egui::RichText::new(tr(lang, "Transition"))
                             .color(pal.text_on_primary)
                             .strong(),
                     )
@@ -797,22 +818,23 @@ fn render_studio_transition_controls(
                     }
 
                     ui.add_space(4.0);
-                    ui.checkbox(&mut ui_state.studio_swap_scenes, "Swap Scenes");
+                    ui.checkbox(&mut ui_state.studio_swap_scenes, tr(lang, "Swap Scenes"));
 
                     if !ui_state.quick_transitions.is_empty() {
                         ui.add_space(6.0);
                         ui.separator();
                         ui.label(
-                            egui::RichText::new("Quick Transitions")
+                            egui::RichText::new(tr(lang, "Quick Transitions"))
                                 .color(pal.text_muted)
                                 .size(11.0),
                         );
                         let quick_list = ui_state.quick_transitions.clone();
                         for (name, type_id, duration_ms) in &quick_list {
+                            let disp_name = tr(lang, name);
                             let label = if *duration_ms > 0 {
-                                format!("{name} ({duration_ms}ms)")
+                                format!("{disp_name} ({duration_ms}ms)")
                             } else {
-                                name.clone()
+                                disp_name.to_owned()
                             };
                             if ui.button(label).clicked() {
                                 trigger_quick_transition(
@@ -834,7 +856,7 @@ fn render_studio_transition_controls(
                     };
                     let pct = (display_progress * 100.0).round() as i32;
                     ui.label(
-                        egui::RichText::new(format!("T-Bar ({pct}%)"))
+                        egui::RichText::new(format!("{} ({pct}%)", tr(lang, "T-Bar")))
                             .color(pal.text_muted)
                             .size(11.0),
                     );
@@ -1426,7 +1448,11 @@ fn handle_canvas_interaction(
                             .map(|s| {
                                 s.items
                                     .iter()
-                                    .filter(|it| it.visible && !dragged_ids.contains(&it.id))
+                                    .filter(|it| {
+                                        it.visible
+                                            && !dragged_ids.contains(&it.id)
+                                            && item_has_video(&eng, it)
+                                    })
                                     .map(|it| {
                                         let sz = resolve_item_source_size(&eng, it, canvas_size);
                                         it.transform.compute(sz).aabb
@@ -1550,7 +1576,7 @@ fn handle_canvas_interaction(
                         s.items
                             .iter()
                             .map(|it| {
-                                if !it.visible || it.locked {
+                                if !it.visible || it.locked || !item_has_video(&eng, it) {
                                     return (it.id, false);
                                 }
                                 let sz = resolve_item_source_size(&eng, it, canvas_size);
@@ -1604,16 +1630,23 @@ fn handle_canvas_interaction(
 
         if nudge != Vec2::ZERO {
             let mut eng = runtime.engine.write();
-            let has_unlocked_selected = eng.get_scene(scene_id).is_some_and(|s| {
-                s.items
-                    .iter()
-                    .any(|it| it.selected && it.visible && !it.locked)
-            });
-            if has_unlocked_selected {
+            let nudge_ids: Vec<SceneItemId> = eng
+                .get_scene(scene_id)
+                .map(|s| {
+                    s.items
+                        .iter()
+                        .filter(|it| {
+                            it.selected && it.visible && !it.locked && item_has_video(&eng, it)
+                        })
+                        .map(|it| it.id)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !nudge_ids.is_empty() {
                 eng.push_undo("Nudge Scene Item");
                 if let Some(scene) = eng.get_scene_mut(scene_id) {
-                    for item in &mut scene.items {
-                        if item.selected && item.visible && !item.locked {
+                    for id in nudge_ids {
+                        if let Some(item) = scene.get_item_mut(id) {
                             item.transform.pos += nudge;
                         }
                     }
@@ -1677,16 +1710,21 @@ fn add_source_from_preview_menu(
     });
 
     if let Some(source_id) = created_id {
-        {
+        let lang = {
             let mut eng = runtime.engine.write();
             if let Some(scene) = eng.get_scene_mut(scene_id) {
                 if let Some(last_id) = scene.items.last().map(|it| it.id) {
                     scene.select_item(last_id, false);
                 }
             }
-        }
+            UiLanguage::from_code(&eng.global.language)
+        };
         ui_state.properties_source = Some(source_id);
-        ui_state.set_status(format!("Added source: {display_name}"));
+        ui_state.set_status(if lang.is_zh() {
+            format!("已添加来源：{display_name}")
+        } else {
+            format!("Added source: {display_name}")
+        });
     }
 }
 
@@ -1748,16 +1786,18 @@ fn render_canvas_context_menu(
         )
     };
 
+    let lang = active_language(ui.ctx());
     // 1. Add -> quick Add Source submenu.
-    ui.menu_button("Add", |ui| {
+    ui.menu_button(tr(lang, "Add"), |ui| {
         for desc in SourceRegistry::descriptors() {
-            if ui.button(desc.display_name).clicked() {
+            let disp = tr(lang, desc.display_name);
+            if ui.button(disp).clicked() {
                 add_source_from_preview_menu(
                     runtime,
                     ui_state,
                     scene_id,
                     desc.type_id,
-                    desc.display_name,
+                    disp,
                     desc.caps,
                 );
                 ui.close();
@@ -1765,13 +1805,14 @@ fn render_canvas_context_menu(
         }
         ui.separator();
         for &(type_id, display_name, caps) in &PREVIEW_ADD_CAPTURE_ENTRIES {
-            if ui.button(display_name).clicked() {
+            let disp = tr(lang, display_name);
+            if ui.button(disp).clicked() {
                 add_source_from_preview_menu(
                     runtime,
                     ui_state,
                     scene_id,
                     type_id,
-                    display_name,
+                    disp,
                     caps,
                 );
                 ui.close();
@@ -1784,32 +1825,32 @@ fn render_canvas_context_menu(
     // 2. Clipboard: Copy, Paste (Reference), Paste (Duplicate), Copy Filters, Paste Filters.
     let has_selection = selected_info.is_some();
     if ui
-        .add_enabled(has_selection, egui::Button::new("Copy"))
+        .add_enabled(has_selection, egui::Button::new(tr(lang, "Copy")))
         .clicked()
     {
         crate::menubar::copy_selected_items(runtime, ui_state);
         ui.close();
     }
-    if ui.button("Paste (Reference)").clicked() {
+    if ui.button(tr(lang, "Paste (Reference)")).clicked() {
         crate::menubar::paste_items_reference(runtime, ui_state);
         ui.close();
     }
-    if ui.button("Paste (Duplicate)").clicked() {
+    if ui.button(tr(lang, "Paste (Duplicate)")).clicked() {
         crate::menubar::paste_items_duplicate(runtime, ui_state);
         ui.close();
     }
     if let Some(ref sel) = selected_info {
-        if ui.button("Copy Filters").clicked() {
+        if ui.button(tr(lang, "Copy Filters")).clicked() {
             crate::menubar::copy_source_filters(runtime, ui_state, sel.source_id);
             ui.close();
         }
-        if ui.button("Paste Filters").clicked() {
+        if ui.button(tr(lang, "Paste Filters")).clicked() {
             crate::menubar::paste_source_filters(runtime, ui_state, sel.source_id);
             ui.close();
         }
     } else {
-        let _ = ui.add_enabled(false, egui::Button::new("Copy Filters"));
-        let _ = ui.add_enabled(false, egui::Button::new("Paste Filters"));
+        let _ = ui.add_enabled(false, egui::Button::new(tr(lang, "Copy Filters")));
+        let _ = ui.add_enabled(false, egui::Button::new(tr(lang, "Paste Filters")));
     }
 
     ui.separator();
@@ -1821,28 +1862,28 @@ fn render_canvas_context_menu(
         let source_id = sel.source_id;
         let src_size = sel.src_size;
 
-        ui.menu_button("Transform", |ui| {
-            if ui.button("Edit Transform...").clicked() {
+        ui.menu_button(tr(lang, "Transform"), |ui| {
+            if ui.button(tr(lang, "Edit Transform...")).clicked() {
                 ui_state.show_transform_dialog = true;
                 ui.close();
             }
-            if ui.button("Copy Transform").clicked() {
+            if ui.button(tr(lang, "Copy Transform")).clicked() {
                 crate::menubar::copy_selected_transform(runtime, ui_state);
                 ui.close();
             }
-            if ui.button("Paste Transform").clicked() {
+            if ui.button(tr(lang, "Paste Transform")).clicked() {
                 crate::menubar::paste_transform_to_selected(runtime, ui_state);
                 ui.close();
             }
             ui.separator();
-            if ui.button("Reset Transform").clicked() {
+            if ui.button(tr(lang, "Reset Transform")).clicked() {
                 apply_transform_action(runtime, scene_id, item_id, "Reset Transform", |tf| {
                     tf.reset();
                 });
                 ui.close();
             }
             ui.separator();
-            if ui.button("Rotate 90 degrees CW").clicked() {
+            if ui.button(tr(lang, "Rotate 90 degrees CW")).clicked() {
                 apply_transform_around_center(
                     runtime,
                     scene_id,
@@ -1853,7 +1894,7 @@ fn render_canvas_context_menu(
                 );
                 ui.close();
             }
-            if ui.button("Rotate 90 degrees CCW").clicked() {
+            if ui.button(tr(lang, "Rotate 90 degrees CCW")).clicked() {
                 apply_transform_around_center(
                     runtime,
                     scene_id,
@@ -1864,7 +1905,7 @@ fn render_canvas_context_menu(
                 );
                 ui.close();
             }
-            if ui.button("Rotate 180 degrees").clicked() {
+            if ui.button(tr(lang, "Rotate 180 degrees")).clicked() {
                 apply_transform_around_center(
                     runtime,
                     scene_id,
@@ -1876,7 +1917,7 @@ fn render_canvas_context_menu(
                 ui.close();
             }
             ui.separator();
-            if ui.button("Flip Horizontal").clicked() {
+            if ui.button(tr(lang, "Flip Horizontal")).clicked() {
                 apply_transform_around_center(
                     runtime,
                     scene_id,
@@ -1887,7 +1928,7 @@ fn render_canvas_context_menu(
                 );
                 ui.close();
             }
-            if ui.button("Flip Vertical").clicked() {
+            if ui.button(tr(lang, "Flip Vertical")).clicked() {
                 apply_transform_around_center(
                     runtime,
                     scene_id,
@@ -1899,25 +1940,25 @@ fn render_canvas_context_menu(
                 ui.close();
             }
             ui.separator();
-            if ui.button("Fit to screen").clicked() {
+            if ui.button(tr(lang, "Fit to screen")).clicked() {
                 apply_transform_action(runtime, scene_id, item_id, "Fit to Screen", |tf| {
                     tf.fit_to_screen(src_size, canvas_size);
                 });
                 ui.close();
             }
-            if ui.button("Stretch to screen").clicked() {
+            if ui.button(tr(lang, "Stretch to screen")).clicked() {
                 apply_transform_action(runtime, scene_id, item_id, "Stretch to Screen", |tf| {
                     tf.stretch_to_screen(src_size, canvas_size);
                 });
                 ui.close();
             }
-            if ui.button("Center to screen").clicked() {
+            if ui.button(tr(lang, "Center to screen")).clicked() {
                 apply_transform_action(runtime, scene_id, item_id, "Center to Screen", |tf| {
                     tf.center_to_screen(src_size, canvas_size);
                 });
                 ui.close();
             }
-            if ui.button("Center Horizontally").clicked() {
+            if ui.button(tr(lang, "Center Horizontally")).clicked() {
                 apply_transform_action(
                     runtime,
                     scene_id,
@@ -1927,7 +1968,7 @@ fn render_canvas_context_menu(
                 );
                 ui.close();
             }
-            if ui.button("Center Vertically").clicked() {
+            if ui.button(tr(lang, "Center Vertically")).clicked() {
                 apply_transform_action(runtime, scene_id, item_id, "Center Vertically", |tf| {
                     tf.center_vertically(src_size, canvas_size);
                 });
@@ -1935,15 +1976,15 @@ fn render_canvas_context_menu(
             }
         });
 
-        ui.menu_button("Order", |ui| {
-            if ui.button("Move Up").clicked() {
+        ui.menu_button(tr(lang, "Order"), |ui| {
+            if ui.button(tr(lang, "Move Up")).clicked() {
                 let _ = runtime
                     .engine
                     .write()
                     .reorder_scene_item(scene_id, item_id, OrderMove::Up);
                 ui.close();
             }
-            if ui.button("Move Down").clicked() {
+            if ui.button(tr(lang, "Move Down")).clicked() {
                 let _ = runtime
                     .engine
                     .write()
@@ -1951,14 +1992,14 @@ fn render_canvas_context_menu(
                 ui.close();
             }
             ui.separator();
-            if ui.button("Move to Top").clicked() {
+            if ui.button(tr(lang, "Move to Top")).clicked() {
                 let _ = runtime
                     .engine
                     .write()
                     .reorder_scene_item(scene_id, item_id, OrderMove::Top);
                 ui.close();
             }
-            if ui.button("Move to Bottom").clicked() {
+            if ui.button(tr(lang, "Move to Bottom")).clicked() {
                 let _ = runtime
                     .engine
                     .write()
@@ -1967,7 +2008,7 @@ fn render_canvas_context_menu(
             }
         });
 
-        ui.menu_button("Scale Filtering", |ui| {
+        ui.menu_button(tr(lang, "Scale Filtering"), |ui| {
             let filters = [
                 ("Disable", ScaleType::Disable),
                 ("Point", ScaleType::Point),
@@ -1978,7 +2019,7 @@ fn render_canvas_context_menu(
             ];
             for (label, mode) in filters {
                 if ui
-                    .selectable_label(sel.scale_filter == mode, label)
+                    .selectable_label(sel.scale_filter == mode, tr(lang, label))
                     .clicked()
                 {
                     let mut eng = runtime.engine.write();
@@ -1993,7 +2034,7 @@ fn render_canvas_context_menu(
             }
         });
 
-        ui.menu_button("Blending Mode", |ui| {
+        ui.menu_button(tr(lang, "Blending Mode"), |ui| {
             let modes = [
                 ("Normal", BlendMode::Normal),
                 ("Additive", BlendMode::Additive),
@@ -2004,7 +2045,10 @@ fn render_canvas_context_menu(
                 ("Darken", BlendMode::Darken),
             ];
             for (label, mode) in modes {
-                if ui.selectable_label(sel.blend_mode == mode, label).clicked() {
+                if ui
+                    .selectable_label(sel.blend_mode == mode, tr(lang, label))
+                    .clicked()
+                {
                     let mut eng = runtime.engine.write();
                     eng.push_undo("Set Blending Mode");
                     if let Some(scene) = eng.get_scene_mut(scene_id) {
@@ -2017,13 +2061,13 @@ fn render_canvas_context_menu(
             }
         });
 
-        ui.menu_button("Blending Method", |ui| {
+        ui.menu_button(tr(lang, "Blending Method"), |ui| {
             for (label, method) in [
                 ("Default", BlendMethod::Default),
                 ("SRGB Off", BlendMethod::SrgbOff),
             ] {
                 if ui
-                    .selectable_label(sel.blend_method == method, label)
+                    .selectable_label(sel.blend_method == method, tr(lang, label))
                     .clicked()
                 {
                     let mut eng = runtime.engine.write();
@@ -2038,7 +2082,7 @@ fn render_canvas_context_menu(
             }
         });
 
-        ui.menu_button("Deinterlacing", |ui| {
+        ui.menu_button(tr(lang, "Deinterlacing"), |ui| {
             let modes = [
                 ("Disable", DeinterlaceMode::Disable),
                 ("Discard", DeinterlaceMode::Discard),
@@ -2052,7 +2096,7 @@ fn render_canvas_context_menu(
             ];
             for (label, mode) in modes {
                 if ui
-                    .selectable_label(sel.deinterlace == mode, label)
+                    .selectable_label(sel.deinterlace == mode, tr(lang, label))
                     .clicked()
                 {
                     let mut eng = runtime.engine.write();
@@ -2068,17 +2112,20 @@ fn render_canvas_context_menu(
         ui.separator();
 
         if sel.is_group {
-            if ui.button("Ungroup").clicked() {
+            if ui.button(tr(lang, "Ungroup")).clicked() {
                 let mut eng = runtime.engine.write();
                 eng.push_undo("Ungroup Items");
                 if let Some(scene) = eng.get_scene_mut(scene_id) {
                     let _ = scene.ungroup_item(item_id);
                 }
-                ui_state.set_status("Ungrouped items");
+                ui_state.set_status(tr(lang, "Ungrouped items"));
                 ui.close();
             }
         } else if ui
-            .add_enabled(can_group_selected, egui::Button::new("Group Selected Items"))
+            .add_enabled(
+                can_group_selected,
+                egui::Button::new(tr(lang, "Group Selected Items")),
+            )
             .clicked()
         {
             let mut eng = runtime.engine.write();
@@ -2088,7 +2135,7 @@ fn render_canvas_context_menu(
                 .iter()
                 .map(|s| s.name.clone())
                 .collect();
-            let group_name = next_unique_source_name(&existing, "Group");
+            let group_name = next_unique_source_name(&existing, tr(lang, "Group"));
             if let Ok(group_src_id) =
                 eng.create_source("group", &group_name, SourceKind::Group, SourceCaps::VIDEO)
             {
@@ -2102,18 +2149,26 @@ fn render_canvas_context_menu(
                 if let Some(scene) = eng.get_scene_mut(scene_id) {
                     let _ = scene.group_selected_items(group_name.clone(), group_src_id, &sizes);
                 }
-                ui_state.set_status(format!("Grouped selected items into '{group_name}'"));
+                ui_state.set_status(if lang.is_zh() {
+                    format!("已将选中项编组为“{group_name}”")
+                } else {
+                    format!("Grouped selected items into '{group_name}'")
+                });
             }
             ui.close();
         }
 
-        if ui.button("Rename").clicked() {
+        if ui.button(tr(lang, "Rename")).clicked() {
             ui_state.rename_item_target = Some((item_id, sel.item_name.clone()));
-            ui_state.set_status(format!("Renaming '{}' in Sources dock", sel.item_name));
+            ui_state.set_status(if lang.is_zh() {
+                format!("正在来源停靠窗口中重命名“{}”", sel.item_name)
+            } else {
+                format!("Renaming '{}' in Sources dock", sel.item_name)
+            });
             ui.close();
         }
 
-        if ui.button("Resize output (source size)").clicked() {
+        if ui.button(tr(lang, "Resize output (source size)")).clicked() {
             let new_w = src_size.x.round().max(1.0) as u32;
             let new_h = src_size.y.round().max(1.0) as u32;
             {
@@ -2124,7 +2179,11 @@ fn render_canvas_context_menu(
                 eng.profile.video.output_height = new_h;
                 eng.collection.resolution = (new_w, new_h);
             }
-            ui_state.set_status(format!("Resized canvas & output to {new_w}x{new_h}"));
+            ui_state.set_status(if lang.is_zh() {
+                format!("已将画布和输出大小调整为 {new_w}x{new_h}")
+            } else {
+                format!("Resized canvas & output to {new_w}x{new_h}")
+            });
             ui.close();
         }
 
@@ -2132,20 +2191,36 @@ fn render_canvas_context_menu(
     }
 
     // 4. Screenshot actions.
-    if ui.button("Screenshot (Preview)").clicked() {
+    if ui.button(tr(lang, "Screenshot (Preview)")).clicked() {
         match runtime.save_preview_screenshot() {
-            Ok(path) => ui_state.set_status(format!("Saved screenshot: {}", path.display())),
-            Err(err) => ui_state.set_status(format!("Screenshot failed: {err}")),
+            Ok(path) => ui_state.set_status(if lang.is_zh() {
+                format!("已保存截图：{}", path.display())
+            } else {
+                format!("Saved screenshot: {}", path.display())
+            }),
+            Err(err) => ui_state.set_status(if lang.is_zh() {
+                format!("截图失败：{err}")
+            } else {
+                format!("Screenshot failed: {err}")
+            }),
         }
         ui.close();
     }
     if let Some(ref sel) = selected_info {
-        if ui.button("Screenshot (Source)").clicked() {
+        if ui.button(tr(lang, "Screenshot (Source)")).clicked() {
             match runtime.save_source_screenshot(sel.source_id) {
                 Ok(path) => {
-                    ui_state.set_status(format!("Saved source screenshot: {}", path.display()));
+                    ui_state.set_status(if lang.is_zh() {
+                        format!("已保存来源截图：{}", path.display())
+                    } else {
+                        format!("Saved source screenshot: {}", path.display())
+                    });
                 }
-                Err(err) => ui_state.set_status(format!("Source screenshot failed: {err}")),
+                Err(err) => ui_state.set_status(if lang.is_zh() {
+                    format!("来源截图失败：{err}")
+                } else {
+                    format!("Source screenshot failed: {err}")
+                }),
             }
             ui.close();
         }
@@ -2154,44 +2229,61 @@ fn render_canvas_context_menu(
     ui.separator();
 
     // 5. Canvas-wide preview toggles, scaling modes, and zoom actions.
-    if ui.checkbox(&mut preview_enabled, "Enable Preview").changed() {
+    if ui
+        .checkbox(&mut preview_enabled, tr(lang, "Enable Preview"))
+        .changed()
+    {
         runtime.engine.write().global.ui.preview_enabled = preview_enabled;
         ui_state.set_status(if preview_enabled {
-            "Preview enabled"
+            tr(lang, "Preview enabled")
         } else {
-            "Preview disabled"
+            tr(lang, "Preview disabled")
         });
         ui.close();
     }
 
-    if ui.checkbox(&mut preview_locked, "Lock Preview").changed() {
+    if ui
+        .checkbox(&mut preview_locked, tr(lang, "Lock Preview"))
+        .changed()
+    {
         runtime.engine.write().global.ui.preview_locked = preview_locked;
     }
 
-    ui.menu_button("Grid & Snapping", |ui| {
+    ui.menu_button(tr(lang, "Grid & Snapping"), |ui| {
         let mut snap = runtime.engine.read().global.ui.snap.clone();
         let mut changed = false;
-        changed |= ui.checkbox(&mut snap.enabled, "Enable Snapping").changed();
+        changed |= ui
+            .checkbox(&mut snap.enabled, tr(lang, "Enable Snapping"))
+            .changed();
         ui.separator();
-        if ui.checkbox(&mut snap.show_grid, "Show Alignment Grid").changed() {
+        if ui
+            .checkbox(&mut snap.show_grid, tr(lang, "Show Alignment Grid"))
+            .changed()
+        {
             if snap.show_grid {
                 snap.snap_grid = true;
             }
             changed = true;
         }
-        changed |= ui.checkbox(&mut snap.snap_grid, "Snap to Grid").changed();
         changed |= ui
-            .checkbox(&mut snap.snap_screen_edges, "Snap to Canvas Edges")
+            .checkbox(&mut snap.snap_grid, tr(lang, "Snap to Grid"))
             .changed();
         changed |= ui
-            .checkbox(&mut snap.snap_center, "Snap to Canvas Middle")
+            .checkbox(&mut snap.snap_screen_edges, tr(lang, "Snap to Canvas Edges"))
             .changed();
         changed |= ui
-            .checkbox(&mut snap.snap_sources, "Snap to Other Sources")
+            .checkbox(&mut snap.snap_center, tr(lang, "Snap to Canvas Middle"))
+            .changed();
+        changed |= ui
+            .checkbox(&mut snap.snap_sources, tr(lang, "Snap to Other Sources"))
             .changed();
         ui.separator();
         ui.menu_button(
-            format!("Grid Divisions ({0}x{0})", snap.grid_divisions.clamp(2, 32)),
+            format!(
+                "{} ({1}x{1})",
+                tr(lang, "Grid Divisions"),
+                snap.grid_divisions.clamp(2, 32)
+            ),
             |ui| {
                 for &(divs, label) in &[
                     (2, "2x2 (Halves)"),
@@ -2202,7 +2294,10 @@ fn render_canvas_context_menu(
                     (12, "12x12"),
                     (16, "16x16"),
                 ] {
-                    if ui.selectable_label(snap.grid_divisions == divs, label).clicked() {
+                    if ui
+                        .selectable_label(snap.grid_divisions == divs, tr(lang, label))
+                        .clicked()
+                    {
                         snap.grid_divisions = divs;
                         snap.show_grid = true;
                         snap.snap_grid = true;
@@ -2213,9 +2308,9 @@ fn render_canvas_context_menu(
             },
         );
         let angle_lbl = if snap.angle_snap_deg <= 0.0 {
-            "Angle Snap (Off)".to_owned()
+            format!("{} ({})", tr(lang, "Angle Snap"), tr(lang, "Off"))
         } else {
-            format!("Angle Snap ({:.0} deg)", snap.angle_snap_deg)
+            format!("{} ({:.0} deg)", tr(lang, "Angle Snap"), snap.angle_snap_deg)
         };
         ui.menu_button(angle_lbl, |ui| {
             for &(deg, label) in &[
@@ -2227,7 +2322,7 @@ fn render_canvas_context_menu(
                 (90.0, "90 deg"),
             ] {
                 if ui
-                    .selectable_label((snap.angle_snap_deg - deg).abs() < 0.1, label)
+                    .selectable_label((snap.angle_snap_deg - deg).abs() < 0.1, tr(lang, label))
                     .clicked()
                 {
                     snap.angle_snap_deg = deg;
@@ -2241,11 +2336,11 @@ fn render_canvas_context_menu(
         }
     });
 
-    ui.menu_button("Preview Scaling", |ui| {
+    ui.menu_button(tr(lang, "Preview Scaling"), |ui| {
         if ui
             .selectable_label(
                 ui_state.preview.scale_mode == PreviewScaleMode::ScaleToWindow,
-                "Scale to Window",
+                tr(lang, "Scale to Window"),
             )
             .clicked()
         {
@@ -2257,7 +2352,11 @@ fn render_canvas_context_menu(
         if ui
             .selectable_label(
                 ui_state.preview.scale_mode == PreviewScaleMode::Canvas,
-                format!("Canvas (1:1) — {base_w}x{base_h}"),
+                if lang.is_zh() {
+                    format!("画布 (1:1) — {base_w}x{base_h}")
+                } else {
+                    format!("Canvas (1:1) — {base_w}x{base_h}")
+                },
             )
             .clicked()
         {
@@ -2267,7 +2366,11 @@ fn render_canvas_context_menu(
         if ui
             .selectable_label(
                 ui_state.preview.scale_mode == PreviewScaleMode::Output,
-                format!("Output ({out_w}x{out_h})"),
+                if lang.is_zh() {
+                    format!("输出 ({out_w}x{out_h})")
+                } else {
+                    format!("Output ({out_w}x{out_h})")
+                },
             )
             .clicked()
         {
@@ -2279,7 +2382,7 @@ fn render_canvas_context_menu(
 
         let can_zoom_in = ui_state.preview.zoom_level < MAX_ZOOM_LEVEL;
         if ui
-            .add_enabled(can_zoom_in, egui::Button::new("Zoom In"))
+            .add_enabled(can_zoom_in, egui::Button::new(tr(lang, "Zoom In")))
             .clicked()
         {
             ui_state.preview.zoom_level =
@@ -2288,7 +2391,7 @@ fn render_canvas_context_menu(
         }
         let can_zoom_out = ui_state.preview.zoom_level > MIN_ZOOM_LEVEL;
         if ui
-            .add_enabled(can_zoom_out, egui::Button::new("Zoom Out"))
+            .add_enabled(can_zoom_out, egui::Button::new(tr(lang, "Zoom Out")))
             .clicked()
         {
             ui_state.preview.zoom_level =
@@ -2296,7 +2399,14 @@ fn render_canvas_context_menu(
             ui.close();
         }
         let pct = (zoom_factor(ui_state.preview.zoom_level) * 100.0).round() as i32;
-        if ui.button(format!("Reset Zoom ({pct}%)")).clicked() {
+        if ui
+            .button(if lang.is_zh() {
+                format!("重置缩放 ({pct}%)")
+            } else {
+                format!("Reset Zoom ({pct}%)")
+            })
+            .clicked()
+        {
             ui_state.preview.zoom_level = 0;
             ui_state.preview.pan_offset = egui::Vec2::ZERO;
             ui.close();
@@ -2306,12 +2416,15 @@ fn render_canvas_context_menu(
     // 6. Selected source quick dialogs and Remove action.
     if let Some(sel) = selected_info {
         ui.separator();
-        if ui.button("Filters").clicked() {
+        if ui.button(tr(lang, "Filters")).clicked() {
             ui_state.filters_source = Some(sel.source_id);
             ui.close();
         }
         if ui
-            .add_enabled(!sel.is_group_or_scene, egui::Button::new("Properties"))
+            .add_enabled(
+                !sel.is_group_or_scene,
+                egui::Button::new(tr(lang, "Properties")),
+            )
             .clicked()
         {
             ui_state.properties_source = Some(sel.source_id);
@@ -2319,7 +2432,7 @@ fn render_canvas_context_menu(
         }
         ui.separator();
         if ui
-            .button(egui::RichText::new("Remove").color(SELECT_RED))
+            .button(egui::RichText::new(tr(lang, "Remove")).color(SELECT_RED))
             .clicked()
         {
             let mut eng = runtime.engine.write();
@@ -2391,6 +2504,7 @@ fn render_mini_zoom_bar(
         )
     };
 
+    let lang = active_language(ui.ctx());
     let pal = active_palette(ui.ctx());
     egui::Frame::new()
         .fill(pal.bg_window)
@@ -2404,8 +2518,14 @@ fn render_mini_zoom_bar(
 
             ui.horizontal_centered(|ui| {
                 let btn_size = egui::vec2(18.0, 18.0);
-                if inline_icon_button(ui, btn_size, Icon::Minus, pal.text_muted, "Zoom Out")
-                    .clicked()
+                if inline_icon_button(
+                    ui,
+                    btn_size,
+                    Icon::Minus,
+                    pal.text_muted,
+                    tr(lang, "Zoom Out"),
+                )
+                .clicked()
                 {
                     ui_state.preview.zoom_level =
                         (ui_state.preview.zoom_level - CONTEXT_MENU_ZOOM_STEP).max(MIN_ZOOM_LEVEL);
@@ -2425,14 +2545,20 @@ fn render_mini_zoom_bar(
                         )
                         .sense(egui::Sense::click()),
                     )
-                    .on_hover_text("Click to reset zoom");
+                    .on_hover_text(tr(lang, "Click to reset zoom"));
                 if pct_resp.clicked() {
                     ui_state.preview.zoom_level = 0;
                     ui_state.preview.pan_offset = egui::Vec2::ZERO;
                 }
 
-                if inline_icon_button(ui, btn_size, Icon::Plus, pal.text_muted, "Zoom In")
-                    .clicked()
+                if inline_icon_button(
+                    ui,
+                    btn_size,
+                    Icon::Plus,
+                    pal.text_muted,
+                    tr(lang, "Zoom In"),
+                )
+                .clicked()
                 {
                     ui_state.preview.zoom_level =
                         (ui_state.preview.zoom_level + CONTEXT_MENU_ZOOM_STEP).min(MAX_ZOOM_LEVEL);
@@ -2459,9 +2585,21 @@ fn render_mini_zoom_bar(
                     visuals.widgets.open.bg_stroke = egui::Stroke::NONE;
 
                     let current_label = match ui_state.preview.scale_mode {
-                        PreviewScaleMode::ScaleToWindow => "Scale to Window".to_owned(),
-                        PreviewScaleMode::Canvas => format!("Canvas ({base_w}x{base_h})"),
-                        PreviewScaleMode::Output => format!("Output ({out_w}x{out_h})"),
+                        PreviewScaleMode::ScaleToWindow => tr(lang, "Scale to Window").to_owned(),
+                        PreviewScaleMode::Canvas => {
+                            if lang.is_zh() {
+                                format!("画布 ({base_w}x{base_h})")
+                            } else {
+                                format!("Canvas ({base_w}x{base_h})")
+                            }
+                        }
+                        PreviewScaleMode::Output => {
+                            if lang.is_zh() {
+                                format!("输出 ({out_w}x{out_h})")
+                            } else {
+                                format!("Output ({out_w}x{out_h})")
+                            }
+                        }
                     };
 
                     egui::ComboBox::from_id_salt("robs_mini_preview_scale_combo")
@@ -2476,7 +2614,7 @@ fn render_mini_zoom_bar(
                                 .selectable_value(
                                     &mut ui_state.preview.scale_mode,
                                     PreviewScaleMode::ScaleToWindow,
-                                    "Scale to Window",
+                                    tr(lang, "Scale to Window"),
                                 )
                                 .clicked()
                             {
@@ -2486,12 +2624,20 @@ fn render_mini_zoom_bar(
                             ui.selectable_value(
                                 &mut ui_state.preview.scale_mode,
                                 PreviewScaleMode::Canvas,
-                                format!("Canvas (1:1) — {base_w}x{base_h}"),
+                                if lang.is_zh() {
+                                    format!("画布 (1:1) — {base_w}x{base_h}")
+                                } else {
+                                    format!("Canvas (1:1) — {base_w}x{base_h}")
+                                },
                             );
                             ui.selectable_value(
                                 &mut ui_state.preview.scale_mode,
                                 PreviewScaleMode::Output,
-                                format!("Output ({out_w}x{out_h})"),
+                                if lang.is_zh() {
+                                    format!("输出 ({out_w}x{out_h})")
+                                } else {
+                                    format!("Output ({out_w}x{out_h})")
+                                },
                             );
                         });
                 });
@@ -2738,8 +2884,9 @@ fn render_context_target_combo(
     empty_label: &str,
     width: f32,
 ) {
+    let lang = active_language(ui.ctx());
     let pal = active_palette(ui.ctx());
-    ui.label(egui::RichText::new(label).color(pal.text_muted));
+    ui.label(egui::RichText::new(tr(lang, label)).color(pal.text_muted));
     let mut current_val =
         read_setting_with_fallback(runtime, source_id, primary_key, compat_key);
     if include_default_option && current_val.is_empty() {
@@ -2748,13 +2895,17 @@ fn render_context_target_combo(
 
     let targets = cached_capture_targets(ui.ctx(), runtime, kind, false);
     let selected_text = if include_default_option && current_val.eq_ignore_ascii_case("default") {
-        "Default".to_owned()
+        tr(lang, "Default").to_owned()
     } else if let Some(found) = targets.iter().find(|t| t.id.as_str() == current_val) {
-        found.display_name.clone()
+        tr_target_label(lang, &found.display_name)
     } else if !current_val.is_empty() {
-        format!("[Saved] {current_val}")
+        if lang.is_zh() {
+            format!("[已保存] {current_val}")
+        } else {
+            format!("[Saved] {current_val}")
+        }
     } else {
-        empty_label.to_owned()
+        tr(lang, empty_label).to_owned()
     };
 
     let mut chosen: Option<String> = None;
@@ -2765,7 +2916,7 @@ fn render_context_target_combo(
             let live_targets = cached_capture_targets(ui.ctx(), runtime, kind, true);
             if include_default_option {
                 let is_def = current_val.eq_ignore_ascii_case("default");
-                if ui.selectable_label(is_def, "Default").clicked() && !is_def {
+                if ui.selectable_label(is_def, tr(lang, "Default")).clicked() && !is_def {
                     chosen = Some("default".to_owned());
                 }
             }
@@ -2775,13 +2926,18 @@ fn render_context_target_combo(
                 && !(include_default_option && current_val.eq_ignore_ascii_case("default"))
                 && !saved_in_live
             {
-                let _ = ui.selectable_label(true, format!("[Saved] {current_val}"));
+                let saved_lbl = if lang.is_zh() {
+                    format!("[已保存] {current_val}")
+                } else {
+                    format!("[Saved] {current_val}")
+                };
+                let _ = ui.selectable_label(true, saved_lbl);
             }
 
             for target in live_targets.iter() {
                 let is_sel = target.id.as_str() == current_val;
                 if ui
-                    .selectable_label(is_sel, &target.display_name)
+                    .selectable_label(is_sel, tr_target_label(lang, &target.display_name))
                     .clicked()
                     && !is_sel
                 {
@@ -2790,7 +2946,7 @@ fn render_context_target_combo(
             }
 
             if live_targets.is_empty() && !include_default_option && current_val.is_empty() {
-                ui.label(egui::RichText::new(empty_label).color(pal.text_muted));
+                ui.label(egui::RichText::new(tr(lang, empty_label)).color(pal.text_muted));
             }
         });
 
@@ -2848,6 +3004,7 @@ pub fn render_context_bar(
         )
     };
 
+    let lang = active_language(ui.ctx());
     let pal = active_palette(ui.ctx());
     let frame_resp = egui::Frame::new()
         .fill(pal.bg_window)
@@ -2878,14 +3035,16 @@ pub fn render_context_bar(
                     if context_bar_button(
                         ui,
                         Some(Icon::Gear),
-                        "Properties",
+                        tr(lang, "Properties"),
                         !is_group_or_scene,
                     )
                     .clicked()
                     {
                         ui_state.properties_source = Some(source_id);
                     }
-                    if context_bar_button(ui, Some(Icon::Filters), "Filters", true).clicked() {
+                    if context_bar_button(ui, Some(Icon::Filters), tr(lang, "Filters"), true)
+                        .clicked()
+                    {
                         ui_state.filters_source = Some(source_id);
                     }
 
@@ -2894,7 +3053,7 @@ pub fn render_context_bar(
                         // 1. Game Capture: Mode dropdown + conditional Window dropdown.
                         "game_capture" => {
                             ui.separator();
-                            ui.label(egui::RichText::new("Mode:").color(pal.text_muted));
+                            ui.label(egui::RichText::new(tr(lang, "Mode:")).color(pal.text_muted));
                             let cur_mode = {
                                 let eng = runtime.engine.read();
                                 let m = eng
@@ -2918,11 +3077,13 @@ pub fn render_context_bar(
                                 .map_or("Capture any fullscreen application", |(_, lbl)| *lbl);
                             let mut next_mode: Option<&'static str> = None;
                             egui::ComboBox::from_id_salt(("ctx_game_mode", source_id))
-                                .selected_text(cur_mode_label)
+                                .selected_text(tr(lang, cur_mode_label))
                                 .width(175.0)
                                 .show_ui(ui, |ui| {
                                     for (val, lbl) in modes {
-                                        if ui.selectable_label(cur_mode == val, lbl).clicked()
+                                        if ui
+                                            .selectable_label(cur_mode == val, tr(lang, lbl))
+                                            .clicked()
                                             && cur_mode != val
                                         {
                                             next_mode = Some(val);
@@ -2999,7 +3160,9 @@ pub fn render_context_bar(
                         // 4. Image Source: compact 160px read-only path box + Browse button.
                         "image_source" => {
                             ui.separator();
-                            ui.label(egui::RichText::new("Image File:").color(pal.text_muted));
+                            ui.label(
+                                egui::RichText::new(tr(lang, "Image File:")).color(pal.text_muted),
+                            );
                             let mut file_path = {
                                 let eng = runtime.engine.read();
                                 eng.get_source(source_id)
@@ -3011,16 +3174,16 @@ pub fn render_context_bar(
                                 egui::TextEdit::singleline(&mut file_path)
                                     .desired_width(160.0)
                                     .interactive(false)
-                                    .hint_text("No image selected"),
+                                    .hint_text(tr(lang, "No image selected")),
                             );
                             if !full_tip.is_empty() {
                                 edit_resp.on_hover_text(full_tip);
                             }
-                            if context_bar_button(ui, None, "Browse", true).clicked() {
+                            if context_bar_button(ui, None, tr(lang, "Browse"), true).clicked() {
                                 if let Some(picked) = rfd::FileDialog::new()
-                                    .set_title("Select Image File")
+                                    .set_title(tr(lang, "Select Image File"))
                                     .add_filter(
-                                        "Image Files",
+                                        tr(lang, "Image Files"),
                                         &["png", "jpg", "jpeg", "bmp", "tga", "gif", "webp"],
                                     )
                                     .pick_file()
@@ -3033,7 +3196,11 @@ pub fn render_context_bar(
                                         }
                                     }
                                     runtime.sync_source_settings(source_id);
-                                    ui_state.set_status(format!("Updated image: {path_str}"));
+                                    ui_state.set_status(if lang.is_zh() {
+                                        format!("已更新图像：{path_str}")
+                                    } else {
+                                        format!("Updated image: {path_str}")
+                                    });
                                 }
                             }
                         }
@@ -3108,7 +3275,9 @@ pub fn render_context_bar(
                             let mut color32 = egui::Color32::from_rgba_unmultiplied(
                                 rgba[0], rgba[1], rgba[2], rgba[3],
                             );
-                            ui.label(egui::RichText::new("Select Color").color(pal.text_muted));
+                            ui.label(
+                                egui::RichText::new(tr(lang, "Select Color")).color(pal.text_muted),
+                            );
                             if ui.color_edit_button_srgba(&mut color32).changed() {
                                 let new_packed =
                                     pack_color(color32.to_srgba_unmultiplied(), color_order);
@@ -3123,10 +3292,12 @@ pub fn render_context_bar(
 
                             if should_show_inline_text_input(read_from_file, &text) {
                                 ui.separator();
-                                ui.label(egui::RichText::new("Text:").color(pal.text_muted));
+                                ui.label(
+                                    egui::RichText::new(tr(lang, "Text:")).color(pal.text_muted),
+                                );
                                 let edit = egui::TextEdit::singleline(&mut text)
                                     .desired_width(170.0)
-                                    .hint_text("Enter text...");
+                                    .hint_text(tr(lang, "Enter text..."));
                                 if ui.add(edit).changed() {
                                     {
                                         let mut eng = runtime.engine.write();
@@ -3146,29 +3317,46 @@ pub fn render_context_bar(
                             let duration_ms = status.duration_ms.into_ms_u64();
 
                             let (toggle_icon, toggle_label) = if status.is_playing {
-                                (Icon::Pause, "Pause")
+                                (Icon::Pause, tr(lang, "Pause"))
                             } else {
-                                (Icon::MediaSource, "Play")
+                                (Icon::MediaSource, tr(lang, "Play"))
                             };
                             if context_bar_button(ui, Some(toggle_icon), toggle_label, true)
                                 .clicked()
                             {
                                 if status.is_playing {
                                     runtime.media_pause(source_id);
-                                    ui_state.set_status(format!("Paused '{source_name}'"));
+                                    ui_state.set_status(if lang.is_zh() {
+                                        format!("已暂停“{source_name}”")
+                                    } else {
+                                        format!("Paused '{source_name}'")
+                                    });
                                 } else {
                                     runtime.media_play(source_id);
-                                    ui_state.set_status(format!("Playing '{source_name}'"));
+                                    ui_state.set_status(if lang.is_zh() {
+                                        format!("正在播放“{source_name}”")
+                                    } else {
+                                        format!("Playing '{source_name}'")
+                                    });
                                 }
                             }
-                            if context_bar_button(ui, Some(Icon::Replay), "Restart", true).clicked()
+                            if context_bar_button(ui, Some(Icon::Replay), tr(lang, "Restart"), true)
+                                .clicked()
                             {
                                 runtime.media_restart(source_id);
-                                ui_state.set_status(format!("Restarted '{source_name}'"));
+                                ui_state.set_status(if lang.is_zh() {
+                                    format!("已重新播放“{source_name}”")
+                                } else {
+                                    format!("Restarted '{source_name}'")
+                                });
                             }
-                            if context_bar_button(ui, None, "Stop", true).clicked() {
+                            if context_bar_button(ui, None, tr(lang, "Stop"), true).clicked() {
                                 runtime.media_stop(source_id);
-                                ui_state.set_status(format!("Stopped '{source_name}'"));
+                                ui_state.set_status(if lang.is_zh() {
+                                    format!("已停止“{source_name}”")
+                                } else {
+                                    format!("Stopped '{source_name}'")
+                                });
                             }
 
                             let max_ms = duration_ms.max(1);
@@ -3200,9 +3388,9 @@ pub fn render_context_bar(
                             ui.separator();
                             let status = runtime.media_status(source_id);
                             let (toggle_icon, toggle_label) = if status.is_playing {
-                                (Icon::Pause, "Pause")
+                                (Icon::Pause, tr(lang, "Pause"))
                             } else {
-                                (Icon::MediaSource, "Play")
+                                (Icon::MediaSource, tr(lang, "Play"))
                             };
                             if context_bar_button(ui, Some(toggle_icon), toggle_label, true)
                                 .clicked()
@@ -3213,13 +3401,15 @@ pub fn render_context_bar(
                                     runtime.media_play(source_id);
                                 }
                             }
-                            if context_bar_button(ui, None, "Prev", true).clicked() {
+                            if context_bar_button(ui, None, tr(lang, "Prev"), true).clicked() {
                                 runtime.media_previous(source_id);
                             }
-                            if context_bar_button(ui, None, "Stop", true).clicked() {
+                            if context_bar_button(ui, None, tr(lang, "Stop"), true).clicked() {
                                 runtime.media_stop(source_id);
                             }
-                            if context_bar_button(ui, None, "Next", true).clicked() {
+                            if context_bar_button(ui, None, lang.pick("Next", "下一张"), true)
+                                .clicked()
+                            {
                                 runtime.media_next(source_id);
                             }
                             let slide_readout = match status.slide_status {
@@ -3295,10 +3485,15 @@ pub fn render_context_bar(
                         // 11. Browser Source: Refresh button + URL quick preview.
                         "browser_source" => {
                             ui.separator();
-                            if context_bar_button(ui, Some(Icon::Replay), "Refresh", true).clicked()
+                            if context_bar_button(ui, Some(Icon::Replay), tr(lang, "Refresh"), true)
+                                .clicked()
                             {
                                 runtime.sync_source_settings(source_id);
-                                ui_state.set_status(format!("Refreshed '{source_name}'"));
+                                ui_state.set_status(if lang.is_zh() {
+                                    format!("已刷新“{source_name}”")
+                                } else {
+                                    format!("Refreshed '{source_name}'")
+                                });
                             }
                             let url_preview = {
                                 let eng = runtime.engine.read();
@@ -3332,9 +3527,9 @@ pub fn render_context_bar(
                         | "video_capture" => {
                             ui.separator();
                             let toggle_label = if source_enabled {
-                                "Deactivate"
+                                tr(lang, "Deactivate")
                             } else {
-                                "Activate"
+                                tr(lang, "Activate")
                             };
                             if context_bar_button(ui, Some(Icon::Camera), toggle_label, true)
                                 .clicked()
@@ -3348,7 +3543,13 @@ pub fn render_context_bar(
                                 }
                                 runtime.sync_source_settings(source_id);
                                 ui_state.set_status(if next_enabled {
-                                    format!("Activated '{source_name}'")
+                                    if lang.is_zh() {
+                                        format!("已激活“{source_name}”")
+                                    } else {
+                                        format!("Activated '{source_name}'")
+                                    }
+                                } else if lang.is_zh() {
+                                    format!("已停用“{source_name}”")
                                 } else {
                                     format!("Deactivated '{source_name}'")
                                 });
@@ -3357,10 +3558,14 @@ pub fn render_context_bar(
                         _ => {}
                     }
                 } else {
-                    ui.label(egui::RichText::new("No source selected").color(pal.text_muted));
+                    ui.label(
+                        egui::RichText::new(tr(lang, "No source selected")).color(pal.text_muted),
+                    );
                     ui.separator();
-                    let _ = context_bar_button(ui, Some(Icon::Gear), "Properties", false);
-                    let _ = context_bar_button(ui, Some(Icon::Filters), "Filters", false);
+                    let _ =
+                        context_bar_button(ui, Some(Icon::Gear), tr(lang, "Properties"), false);
+                    let _ =
+                        context_bar_button(ui, Some(Icon::Filters), tr(lang, "Filters"), false);
                 }
 
                 // Subtle right-aligned canvas info (omitted when narrow to avoid clutter).
@@ -3384,7 +3589,7 @@ pub fn render_context_bar(
 
                         if preview_locked && ui.available_width() >= 72.0 {
                             ui.label(
-                                egui::RichText::new("LOCKED")
+                                egui::RichText::new(tr(lang, "LOCKED"))
                                     .color(pal.red)
                                     .strong()
                                     .size(11.0),
@@ -3579,7 +3784,7 @@ fn draw_item_overlays(
     // 1. Hover outline on non-selected hovered item.
     if let Some(hovered_id) = preview.hovered_item {
         if let Some(item) = scene.get_item(hovered_id) {
-            if item.visible && !item.selected {
+            if item.visible && !item.selected && item_has_video(engine, item) {
                 let src_sz = resolve_item_source_size(engine, item, canvas_size);
                 let comp = item.transform.compute(src_sz);
                 let sc: [egui::Pos2; 4] = [
@@ -3606,7 +3811,7 @@ fn draw_item_overlays(
     let crop_stroke = egui::Stroke::new(2.0, colors.crop);
 
     for item in &scene.items {
-        if !item.selected || !item.visible {
+        if !item.selected || !item.visible || !item_has_video(engine, item) {
             continue;
         }
         selected_visible_count += 1;
@@ -3991,6 +4196,17 @@ fn resolve_item_source_size(
     canvas_size
 }
 
+/// Returns `true` if `item`'s backing source has video output capabilities.
+///
+/// Audio-only sources (e.g. `audio_input_capture`, `audio_output_capture`,
+/// `process_audio_capture`) have no video frame and therefore must not show
+/// preview bounding boxes, resize handles, or participate in canvas hit-testing.
+fn item_has_video(engine: &StudioEngine, item: &SceneItem) -> bool {
+    engine
+        .get_source(item.source_id)
+        .is_some_and(robs_core::SourceRecord::has_video)
+}
+
 /// Hit-tests manipulation handles of all visible, unlocked selected items top-to-bottom.
 fn hit_test_selected_handles(
     engine: &StudioEngine,
@@ -4002,7 +4218,7 @@ fn hit_test_selected_handles(
 ) -> Option<(SceneItemId, HandleKind)> {
     let scene = engine.get_scene(scene_id)?;
     for item in scene.items.iter().rev() {
-        if !item.selected || !item.visible || item.locked {
+        if !item.selected || !item.visible || item.locked || !item_has_video(engine, item) {
             continue;
         }
         let src_sz = resolve_item_source_size(engine, item, canvas_size);
@@ -4025,7 +4241,7 @@ fn hit_test_top_item(
 ) -> Option<SceneItemId> {
     let scene = engine.get_scene(scene_id)?;
     for item in scene.items.iter().rev() {
-        if !item.visible || item.locked {
+        if !item.visible || item.locked || !item_has_video(engine, item) {
             continue;
         }
         let src_sz = resolve_item_source_size(engine, item, canvas_size);
@@ -4822,5 +5038,63 @@ mod tests {
         assert!(!should_show_inline_text_input(true, "Single line"));
         assert!(!should_show_inline_text_input(false, "Line 1\nLine 2"));
         assert!(!should_show_inline_text_input(true, "Line 1\nLine 2"));
+    }
+
+    #[test]
+    fn audio_only_sources_are_skipped_by_preview_hit_testing_and_overlays() {
+        let mut engine = StudioEngine::default();
+        let scene_id = engine.create_scene("Main").expect("create scene");
+
+        let video_src = engine
+            .create_source(
+                "color_source",
+                "BG",
+                robs_core::SourceKind::Input,
+                SourceCaps::VIDEO,
+            )
+            .expect("create video source");
+        let audio_src = engine
+            .create_source(
+                "audio_input_capture",
+                "Mic",
+                robs_core::SourceKind::Input,
+                SourceCaps::AUDIO,
+            )
+            .expect("create audio source");
+
+        let video_item_id = engine
+            .add_source_to_scene(scene_id, video_src)
+            .expect("add video item");
+        let audio_item_id = engine
+            .add_source_to_scene(scene_id, audio_src)
+            .expect("add audio item");
+
+        // Select the audio-only item (which is on top of the video item in z-order).
+        engine
+            .get_scene_mut(scene_id)
+            .unwrap()
+            .select_item(audio_item_id, false);
+
+        let canvas_size = Vec2::new(1920.0, 1080.0);
+        let scene = engine.get_scene(scene_id).unwrap();
+        assert!(!item_has_video(
+            &engine,
+            scene.get_item(audio_item_id).unwrap()
+        ));
+        assert!(item_has_video(
+            &engine,
+            scene.get_item(video_item_id).unwrap()
+        ));
+
+        // Clicking the canvas center should hit the underlying video item, not the audio item.
+        assert_eq!(
+            hit_test_top_item(&engine, scene_id, Vec2::new(960.0, 540.0), canvas_size),
+            Some(video_item_id)
+        );
+        // Handle hit-testing should ignore the selected audio-only item.
+        assert_eq!(
+            hit_test_selected_handles(&engine, scene_id, Vec2::ZERO, canvas_size, 12.0, 20.0),
+            None
+        );
     }
 }

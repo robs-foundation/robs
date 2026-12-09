@@ -133,11 +133,20 @@ impl TabViewer for RobsDockViewer<'_> {
     type Tab = DockKind;
 
     fn id(&mut self, tab: &mut Self::Tab) -> egui::Id {
-        egui::Id::unique(tab.title())
+        let stable_key = match tab {
+            DockKind::Scenes => "scenes",
+            DockKind::Sources => "sources",
+            DockKind::AudioMixer => "mixer",
+            DockKind::Transitions => "transitions",
+            DockKind::Controls => "controls",
+            DockKind::Stats => "stats",
+        };
+        egui::Id::unique(stable_key)
     }
 
     fn title(&mut self, tab: &mut Self::Tab) -> egui::WidgetText {
-        tab.title().into()
+        let lang = crate::i18n::UiLanguage::from_code(&self.runtime.engine.read().global.language);
+        crate::i18n::tr(lang, tab.title()).into()
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Self::Tab) {

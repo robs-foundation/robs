@@ -4,6 +4,7 @@
 use egui::{Align, Button, Color32, Grid, Layout, RichText, ScrollArea};
 use robs_core::OutputTelemetry;
 
+use crate::i18n::{UiLanguage, active_language, tr};
 use crate::runtime::StudioRuntime;
 use crate::state::UiState;
 use crate::theme;
@@ -139,6 +140,7 @@ fn metric_value(ui: &mut egui::Ui, text: impl Into<String>, health: MetricHealth
 /// Shows a 2-column system/render/encode metric grid, an output table covering
 /// `Streaming` and `Recording`, and a `Reset` button wired to `runtime.reset_stats()`.
 pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, _ui_state: &mut UiState) {
+    let lang = active_language(ui.ctx());
     let snap = runtime.engine.read().telemetry.clone();
     let mut reset_clicked = false;
 
@@ -152,7 +154,7 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, _ui_state: &mut Ui
                 .striped(true)
                 .spacing([12.0, 4.0])
                 .show(ui, |ui| {
-                    ui.label("CPU Usage");
+                    ui.label(tr(lang, "CPU Usage"));
                     metric_value(
                         ui,
                         format!("{:.1}%", snap.cpu_usage_percent),
@@ -160,7 +162,7 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, _ui_state: &mut Ui
                     );
                     ui.end_row();
 
-                    ui.label("Memory Usage");
+                    ui.label(tr(lang, "Memory Usage"));
                     metric_value(
                         ui,
                         format!("{:.1} MB", snap.memory_usage_mb),
@@ -168,7 +170,7 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, _ui_state: &mut Ui
                     );
                     ui.end_row();
 
-                    ui.label("Disk Space Available");
+                    ui.label(tr(lang, "Disk Space Available"));
                     metric_value(
                         ui,
                         format_disk_space(snap.available_disk_mb),
@@ -176,7 +178,7 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, _ui_state: &mut Ui
                     );
                     ui.end_row();
 
-                    ui.label("FPS");
+                    ui.label(tr(lang, "FPS"));
                     metric_value(
                         ui,
                         format!("{:.2} / {:.2}", snap.active_fps, snap.target_fps),
@@ -184,7 +186,7 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, _ui_state: &mut Ui
                     );
                     ui.end_row();
 
-                    ui.label("Avg Render Time (ms)");
+                    ui.label(tr(lang, "Avg Render Time (ms)"));
                     metric_value(
                         ui,
                         format!("{:.2} ms", snap.average_frame_time_ms),
@@ -193,7 +195,7 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, _ui_state: &mut Ui
                     ui.end_row();
 
                     let render_pct = snap.render_missed_percent();
-                    ui.label("Missed Frames (Render Lag)");
+                    ui.label(tr(lang, "Missed Frames (Render Lag)"));
                     metric_value(
                         ui,
                         format!(
@@ -205,7 +207,7 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, _ui_state: &mut Ui
                     ui.end_row();
 
                     let encode_pct = snap.encode_skipped_percent();
-                    ui.label("Skipped Frames (Encode Lag)");
+                    ui.label(tr(lang, "Skipped Frames (Encode Lag)"));
                     metric_value(
                         ui,
                         format!(
@@ -227,20 +229,20 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, _ui_state: &mut Ui
                 .striped(true)
                 .spacing([10.0, 4.0])
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Output").strong());
-                    ui.label(RichText::new("Status").strong());
-                    ui.label(RichText::new("Dropped Frames").strong());
-                    ui.label(RichText::new("Data Sent (MiB)").strong());
-                    ui.label(RichText::new("Bitrate (kb/s)").strong());
+                    ui.label(RichText::new(tr(lang, "Output")).strong());
+                    ui.label(RichText::new(tr(lang, "Status")).strong());
+                    ui.label(RichText::new(tr(lang, "Dropped Frames")).strong());
+                    ui.label(RichText::new(tr(lang, "Data Sent (MiB)")).strong());
+                    ui.label(RichText::new(tr(lang, "Bitrate (kb/s)")).strong());
                     ui.end_row();
 
-                    render_output_row(ui, "Streaming", &snap.stream, true);
-                    render_output_row(ui, "Recording", &snap.record, false);
+                    render_output_row(ui, lang, tr(lang, "Streaming"), &snap.stream, true);
+                    render_output_row(ui, lang, tr(lang, "Recording"), &snap.record, false);
                 });
 
             ui.add_space(8.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.add(Button::new("Reset")).clicked() {
+                if ui.add(Button::new(tr(lang, "Reset"))).clicked() {
                     reset_clicked = true;
                 }
             });
@@ -254,13 +256,19 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, _ui_state: &mut Ui
 /// Renders one row (`Streaming` or `Recording`) in the Stats output table.
 fn render_output_row(
     ui: &mut egui::Ui,
+    lang: UiLanguage,
     label: &str,
     output: &OutputTelemetry,
     is_stream: bool,
 ) {
     ui.label(label);
 
-    let status = output_status_label(output, is_stream);
+    let raw_status = output_status_label(output, is_stream);
+    let status = if lang.is_zh() && raw_status == "Recording" {
+        "录制中"
+    } else {
+        tr(lang, raw_status)
+    };
     let status_color = if !output.active {
         theme::TEXT_MUTED
     } else if output.reconnecting || output.paused {

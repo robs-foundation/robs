@@ -33,6 +33,7 @@ use robs_core::scene::SceneItem;
 use robs_core::source::SourceRecord;
 use robs_core::{AccessibilityConfig, AccessibilityPreset, MonitoringType, SourceKind};
 
+use crate::i18n::{UiLanguage, active_language, tr};
 use crate::icons::{Icon, flat_icon_button};
 use crate::menubar::{copy_source_filters, paste_source_filters};
 use crate::runtime::StudioRuntime;
@@ -645,7 +646,8 @@ pub fn render_audio_mixer_dock(
             }
         });
 
-    apply_mixer_actions(runtime, ui_state, &mut rename_state, actions);
+    let lang = active_language(ui.ctx());
+    apply_mixer_actions(runtime, ui_state, &mut rename_state, actions, lang);
     if let Some(state) = rename_state {
         ui.data_mut(|d| d.insert_temp(rename_state_id, state));
     } else {
@@ -665,12 +667,17 @@ fn render_empty_state(
     let avail = ui.available_size();
     let (rect, bg_resp) =
         ui.allocate_exact_size(vec2(avail.x.max(40.0), avail.y.max(40.0)), Sense::click());
+    let lang = active_language(ui.ctx());
     let msg = if hidden_count > 0 {
-        format!(
-            "All {hidden_count} audio source(s) are hidden.\nRight-click or open the menu below to unhide them."
-        )
+        if lang.is_zh() {
+            format!("全部 {hidden_count} 个音频来源均已隐藏。\n右键点击或打开下方菜单以取消隐藏。")
+        } else {
+            format!(
+                "All {hidden_count} audio source(s) are hidden.\nRight-click or open the menu below to unhide them."
+            )
+        }
     } else {
-        "No audio sources in the current scene collection.".to_owned()
+        tr(lang, "No audio sources in the current scene collection.").to_owned()
     };
     let pal = active_palette(ui.ctx());
     ui.painter().text(
@@ -785,6 +792,7 @@ fn render_horizontal_source_strip(
                         } else {
                             pal.text_muted
                         };
+                        let lang = active_language(ui.ctx());
                         let db_resp = ui
                             .add(
                                 egui::Label::new(
@@ -794,11 +802,14 @@ fn render_horizontal_source_strip(
                                 )
                                 .sense(Sense::click()),
                             )
-                            .on_hover_text(if entry.volume_locked {
-                                "Volume is locked"
-                            } else {
-                                "Double-click to reset to 0.0 dB"
-                            });
+                            .on_hover_text(tr(
+                                lang,
+                                if entry.volume_locked {
+                                    "Volume is locked"
+                                } else {
+                                    "Double-click to reset to 0.0 dB"
+                                },
+                            ));
                         if !entry.volume_locked && db_resp.double_clicked() {
                             actions.push(MixerAction::SetVolume(entry.id, db_to_mul(0.0)));
                         }
@@ -864,15 +875,19 @@ fn render_horizontal_source_strip(
                 if !entry.volume_locked && slider_resp.double_clicked() {
                     actions.push(MixerAction::SetVolume(entry.id, db_to_mul(0.0)));
                 }
+                let lang = active_language(ui.ctx());
                 if entry.volume_locked {
-                    slider_resp.on_disabled_hover_text("Volume locked - unlock from menu");
+                    slider_resp
+                        .on_disabled_hover_text(tr(lang, "Volume locked - unlock from menu"));
                 } else {
                     let vol = entry.volume;
                     slider_resp.on_hover_ui(move |ui| {
-                        ui.label(format!(
-                            "{} (double-click to reset to 0.0 dB)",
-                            format_db_readout(vol)
-                        ));
+                        let readout = format_db_readout(vol);
+                        ui.label(if lang.is_zh() {
+                            format!("{readout}（双击重置为 0.0 dB）")
+                        } else {
+                            format!("{readout} (double-click to reset to 0.0 dB)")
+                        });
                     });
                 }
 
@@ -1024,16 +1039,20 @@ fn render_vertical_source_column(
                 } else {
                     pal.text_muted
                 };
+                let lang = active_language(ui.ctx());
                 let db_resp = ui
                     .add(
                         egui::Label::new(RichText::new(db_text).size(10.5).color(db_color))
                             .sense(Sense::click()),
                     )
-                    .on_hover_text(if entry.volume_locked {
-                        "Volume is locked"
-                    } else {
-                        "Double-click to reset to 0.0 dB"
-                    });
+                    .on_hover_text(tr(
+                        lang,
+                        if entry.volume_locked {
+                            "Volume is locked"
+                        } else {
+                            "Double-click to reset to 0.0 dB"
+                        },
+                    ));
                 if !entry.volume_locked && db_resp.double_clicked() {
                     actions.push(MixerAction::SetVolume(entry.id, db_to_mul(0.0)));
                 }
@@ -1062,15 +1081,21 @@ fn render_vertical_source_column(
                         if !entry.volume_locked && slider_resp.double_clicked() {
                             actions.push(MixerAction::SetVolume(entry.id, db_to_mul(0.0)));
                         }
+                        let lang = active_language(ui.ctx());
                         if entry.volume_locked {
-                            slider_resp.on_disabled_hover_text("Volume locked - unlock from menu");
+                            slider_resp.on_disabled_hover_text(tr(
+                                lang,
+                                "Volume locked - unlock from menu",
+                            ));
                         } else {
                             let vol = entry.volume;
                             slider_resp.on_hover_ui(move |ui| {
-                                ui.label(format!(
-                                    "{} (double-click to reset to 0.0 dB)",
-                                    format_db_readout(vol)
-                                ));
+                                let readout = format_db_readout(vol);
+                                ui.label(if lang.is_zh() {
+                                    format!("{readout}（双击重置为 0.0 dB）")
+                                } else {
+                                    format!("{readout} (double-click to reset to 0.0 dB)")
+                                });
                             });
                         }
 
@@ -1285,27 +1310,31 @@ fn paint_obs_volume_slider_vertical(
 /// Renders the flat borderless Mute toggle button (`SpeakerOn` / `SpeakerMuted` / `SpeakerWarn`).
 fn render_mute_button(ui: &mut Ui, entry: &MixerEntry, actions: &mut Vec<MixerAction>) {
     let pal = active_palette(ui.ctx());
+    let lang = active_language(ui.ctx());
     let (icon, icon_color, tooltip) = if entry.muted {
         (
             Icon::SpeakerMuted,
             pal.red,
-            if entry.is_unassigned() {
-                "Muted (Warning: not assigned to any output track) - click to unmute"
-            } else {
-                "Muted - click to unmute"
-            },
+            tr(
+                lang,
+                if entry.is_unassigned() {
+                    "Muted (Warning: not assigned to any output track) - click to unmute"
+                } else {
+                    "Muted - click to unmute"
+                },
+            ),
         )
     } else if entry.is_unassigned() {
         (
             Icon::SpeakerWarn,
             pal.yellow,
-            "Warning: not assigned to any audio track - click to mute",
+            tr(lang, "Warning: not assigned to any audio track - click to mute"),
         )
     } else {
         (
             Icon::SpeakerOn,
             if pal.is_dark { SOURCE_TEXT_COLOR } else { pal.text },
-            "Click to mute source",
+            tr(lang, "Click to mute source"),
         )
     };
 
@@ -1317,6 +1346,7 @@ fn render_mute_button(ui: &mut Ui, entry: &MixerEntry, actions: &mut Vec<MixerAc
 /// Renders the flat borderless Audio Monitoring quick-toggle button (`Icon::Headphones`).
 fn render_monitoring_button(ui: &mut Ui, entry: &MixerEntry, actions: &mut Vec<MixerAction>) {
     let pal = active_palette(ui.ctx());
+    let lang = active_language(ui.ctx());
     let (icon_color, tooltip) = match entry.monitoring {
         MonitoringType::None => (
             if pal.is_dark {
@@ -1324,15 +1354,24 @@ fn render_monitoring_button(ui: &mut Ui, entry: &MixerEntry, actions: &mut Vec<M
             } else {
                 pal.text_muted
             },
-            "Audio Monitoring: Monitor Off — click to switch to Monitor Only",
+            tr(
+                lang,
+                "Audio Monitoring: Monitor Off — click to switch to Monitor Only",
+            ),
         ),
         MonitoringType::MonitorOnly => (
             pal.yellow,
-            "Audio Monitoring: Monitor Only (mute output) — click to switch to Monitor and Output",
+            tr(
+                lang,
+                "Audio Monitoring: Monitor Only (mute output) — click to switch to Monitor and Output",
+            ),
         ),
         MonitoringType::MonitorAndOutput => (
             pal.green,
-            "Audio Monitoring: Monitor and Output — click to turn monitoring off",
+            tr(
+                lang,
+                "Audio Monitoring: Monitor and Output — click to turn monitoring off",
+            ),
         ),
     };
 
@@ -1353,6 +1392,7 @@ fn render_more_menu_button(
     actions: &mut Vec<MixerAction>,
 ) {
     let pal = active_palette(ui.ctx());
+    let lang = active_language(ui.ctx());
     let more_resp = flat_icon_button(
         ui,
         vec2(22.0, 22.0),
@@ -1362,7 +1402,7 @@ fn render_more_menu_button(
         } else {
             pal.text_muted
         },
-        "Source mixer options",
+        tr(lang, "Source mixer options"),
     );
 
     let popup_id = ui.scope_id().with(("audio_mixer_more_popup", entry.id));
@@ -1383,40 +1423,41 @@ fn render_source_menu_items(
     has_copied_filters: bool,
     actions: &mut Vec<MixerAction>,
 ) {
-    if ui.button("Rename").clicked() {
+    let lang = active_language(ui.ctx());
+    if ui.button(tr(lang, "Rename")).clicked() {
         actions.push(MixerAction::StartRename(entry.id, entry.name.clone()));
         ui.close();
     }
-    if ui.button("Filters").clicked() {
+    if ui.button(tr(lang, "Filters")).clicked() {
         actions.push(MixerAction::OpenFilters(entry.id));
         ui.close();
     }
-    if ui.button("Copy Filters").clicked() {
+    if ui.button(tr(lang, "Copy Filters")).clicked() {
         actions.push(MixerAction::CopyFilters(entry.id));
         ui.close();
     }
     if ui
-        .add_enabled(has_copied_filters, Button::new("Paste Filters"))
+        .add_enabled(has_copied_filters, Button::new(tr(lang, "Paste Filters")))
         .clicked()
     {
         actions.push(MixerAction::PasteFilters(entry.id));
         ui.close();
     }
-    if ui.button("Properties").clicked() {
+    if ui.button(tr(lang, "Properties")).clicked() {
         actions.push(MixerAction::OpenProperties(entry.id));
         ui.close();
     }
 
     ui.separator();
 
-    ui.menu_button("Audio Monitoring", |ui| {
+    ui.menu_button(tr(lang, "Audio Monitoring"), |ui| {
         for mode in [
             MonitoringType::None,
             MonitoringType::MonitorOnly,
             MonitoringType::MonitorAndOutput,
         ] {
             if ui
-                .selectable_label(entry.monitoring == mode, monitoring_label(mode))
+                .selectable_label(entry.monitoring == mode, tr(lang, monitoring_label(mode)))
                 .clicked()
             {
                 actions.push(MixerAction::SetMonitoring(entry.id, mode));
@@ -1425,34 +1466,40 @@ fn render_source_menu_items(
         }
     });
 
-    let lock_label = if entry.volume_locked {
-        "Unlock Volume"
-    } else {
-        "Lock Volume"
-    };
+    let lock_label = tr(
+        lang,
+        if entry.volume_locked {
+            "Unlock Volume"
+        } else {
+            "Lock Volume"
+        },
+    );
     if ui.button(lock_label).clicked() {
         actions.push(MixerAction::ToggleVolumeLock(entry.id));
         ui.close();
     }
 
-    let pin_label = if entry.pinned_in_mixer { "Unpin" } else { "Pin" };
+    let pin_label = tr(lang, if entry.pinned_in_mixer { "Unpin" } else { "Pin" });
     if ui.button(pin_label).clicked() {
         actions.push(MixerAction::TogglePinned(entry.id));
         ui.close();
     }
 
-    let hide_label = if entry.hidden_in_mixer {
-        "Unhide"
-    } else {
-        "Hide"
-    };
+    let hide_label = tr(
+        lang,
+        if entry.hidden_in_mixer {
+            "Unhide"
+        } else {
+            "Hide"
+        },
+    );
     if ui.button(hide_label).clicked() {
         actions.push(MixerAction::ToggleHidden(entry.id));
         ui.close();
     }
 
     if ui
-        .add_enabled(hidden_count > 0, Button::new("Unhide All"))
+        .add_enabled(hidden_count > 0, Button::new(tr(lang, "Unhide All")))
         .clicked()
     {
         actions.push(MixerAction::UnhideAll);
@@ -1461,7 +1508,7 @@ fn render_source_menu_items(
 
     ui.separator();
 
-    if ui.button("Advanced Audio Properties").clicked() {
+    if ui.button(tr(lang, "Advanced Audio Properties")).clicked() {
         actions.push(MixerAction::OpenAdvAudio);
         ui.close();
     }
@@ -1489,26 +1536,36 @@ fn render_mixer_global_menu_items(
     mixer_vertical: bool,
     actions: &mut Vec<MixerAction>,
 ) {
+    let lang = active_language(ui.ctx());
     if ui
-        .add_enabled(hidden_count > 0, Button::new("Unhide All"))
+        .add_enabled(hidden_count > 0, Button::new(tr(lang, "Unhide All")))
         .clicked()
     {
         actions.push(MixerAction::UnhideAll);
         ui.close();
     }
 
-    let layout_label = if mixer_vertical {
-        "Horizontal Layout"
-    } else {
-        "Vertical Layout"
-    };
+    let layout_label = tr(
+        lang,
+        if mixer_vertical {
+            "Horizontal Layout"
+        } else {
+            "Vertical Layout"
+        },
+    );
     if ui.button(layout_label).clicked() {
         actions.push(MixerAction::SetVerticalLayout(!mixer_vertical));
         ui.close();
     }
 
     let show_hidden_label = if show_hidden {
-        format!("Hide Hidden Sources ({hidden_count})")
+        if lang.is_zh() {
+            format!("收起已隐藏的来源 ({hidden_count})")
+        } else {
+            format!("Hide Hidden Sources ({hidden_count})")
+        }
+    } else if lang.is_zh() {
+        format!("显示已隐藏的来源 ({hidden_count})")
     } else {
         format!("Show Hidden Sources ({hidden_count})")
     };
@@ -1519,7 +1576,7 @@ fn render_mixer_global_menu_items(
 
     ui.separator();
 
-    if ui.button("Advanced Audio Properties").clicked() {
+    if ui.button(tr(lang, "Advanced Audio Properties")).clicked() {
         actions.push(MixerAction::OpenAdvAudio);
         ui.close();
     }
@@ -1536,6 +1593,7 @@ fn render_bottom_toolbar(
 ) {
     ui.horizontal_centered(|ui| {
         let pal = active_palette(ui.ctx());
+        let lang = active_language(ui.ctx());
         let icon_color = if pal.is_dark {
             SOURCE_TEXT_COLOR
         } else {
@@ -1549,7 +1607,7 @@ fn render_bottom_toolbar(
             btn_size,
             Icon::Gear,
             icon_color,
-            "Advanced Audio Properties",
+            tr(lang, "Advanced Audio Properties"),
         )
         .clicked()
         {
@@ -1561,7 +1619,7 @@ fn render_bottom_toolbar(
             btn_size,
             Icon::MoreVert,
             icon_color,
-            "Audio Mixer Options",
+            tr(lang, "Audio Mixer Options"),
         );
 
         let popup_id = ui.scope_id().with("robs_mixer_toolbar_more_popup");
@@ -1588,6 +1646,7 @@ fn apply_mixer_actions(
     ui_state: &mut UiState,
     rename_state: &mut Option<MixerRenameState>,
     actions: Vec<MixerAction>,
+    lang: UiLanguage,
 ) {
     if actions.is_empty() {
         return;
@@ -1614,10 +1673,12 @@ fn apply_mixer_actions(
                 MixerAction::SetMonitoring(id, monitoring) => {
                     if engine.set_source_monitoring(id, monitoring).is_ok() {
                         push_unique(&mut dirty_audio_sources, id);
-                        ui_state.set_status(format!(
-                            "Audio monitoring: {}",
-                            monitoring_label(monitoring)
-                        ));
+                        let mon_label = tr(lang, monitoring_label(monitoring));
+                        ui_state.set_status(if lang.is_zh() {
+                            format!("音频监听：{mon_label}")
+                        } else {
+                            format!("Audio monitoring: {mon_label}")
+                        });
                     }
                 }
                 MixerAction::ToggleVolumeLock(id) => {
@@ -2115,6 +2176,7 @@ fn paint_volume_meter_sized(
 
     // Hover tooltip summarizing live peak / hold dB per channel.
     if response.hovered() {
+        let lang = active_language(ui.ctx());
         let mut tip = String::new();
         for (i, ch) in channels.iter().enumerate() {
             if i > 0 {
@@ -2131,14 +2193,21 @@ fn paint_volume_meter_sized(
                 "-inf dB".to_owned()
             };
             let clip_tag = if ch.clipped || ch.peak_db >= METER_MAX_DB {
-                " [CLIP]"
+                lang.pick(" [CLIP]", " [削波]")
             } else {
                 ""
             };
-            tip.push_str(&format!(
-                "Ch {}: Peak {peak_s} | Hold {hold_s}{clip_tag}",
-                i + 1
-            ));
+            if lang.is_zh() {
+                tip.push_str(&format!(
+                    "声道 {}：峰值 {peak_s} | 保持 {hold_s}{clip_tag}",
+                    i + 1
+                ));
+            } else {
+                tip.push_str(&format!(
+                    "Ch {}: Peak {peak_s} | Hold {hold_s}{clip_tag}",
+                    i + 1
+                ));
+            }
         }
         response.on_hover_text(tip);
     }

@@ -12,6 +12,7 @@ use robs_audio::fader::{db_to_mul, mul_to_db};
 use robs_core::{MonitoringType, SourceId, StudioEngine};
 
 use crate::dialogs::settings::set_track_bit;
+use crate::i18n::{active_language, tr};
 use crate::runtime::StudioRuntime;
 use crate::state::UiState;
 use crate::theme::{GREEN, RED, TEXT_MUTED};
@@ -142,11 +143,12 @@ pub fn render_adv_audio_dialog(
             .collect()
     };
 
+    let lang = active_language(ctx);
     let mut open = ui_state.show_adv_audio;
     let mut close_clicked = false;
     let mut mutations: Vec<AudioMutation> = Vec::new();
 
-    egui::Window::new("Advanced Audio Properties")
+    egui::Window::new(tr(lang, "Advanced Audio Properties"))
         .id(egui::Id::unique("robs_adv_audio_window"))
         .open(&mut open)
         .resizable(true)
@@ -164,14 +166,17 @@ pub fn render_adv_audio_dialog(
                 .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 6)))
                 .show(ui, |ui| {
                     ui.horizontal_centered(|ui| {
-                        ui.checkbox(&mut ui_state.adv_audio_active_only, "Active Sources Only");
+                        ui.checkbox(
+                            &mut ui_state.adv_audio_active_only,
+                            tr(lang, "Active Sources Only"),
+                        );
                         ui.add_space(12.0);
                         ui.checkbox(
                             &mut ui_state.adv_audio_percent_mode,
-                            "Volume in % (instead of dB)",
+                            tr(lang, "Volume in % (instead of dB)"),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Close").clicked() {
+                            if ui.button(tr(lang, "Close")).clicked() {
                                 close_clicked = true;
                             }
                         });
@@ -184,9 +189,9 @@ pub fn render_adv_audio_dialog(
                 if rows.is_empty() {
                     ui.centered_and_justified(|ui| {
                         let msg = if active_only {
-                            "No active audio sources in the current scene."
+                            tr(lang, "No active audio sources in the current scene.")
                         } else {
-                            "No audio-capable sources in this scene collection."
+                            tr(lang, "No audio-capable sources in this scene collection.")
                         };
                         ui.label(RichText::new(msg).color(TEXT_MUTED));
                     });
@@ -202,18 +207,18 @@ pub fn render_adv_audio_dialog(
                             .striped(true)
                             .spacing([14.0, 8.0])
                             .show(ui, |ui| {
-                                ui.strong("Name");
-                                ui.strong("Status");
+                                ui.strong(tr(lang, "Name"));
+                                ui.strong(tr(lang, "Status"));
                                 ui.strong(if percent_mode {
-                                    "Volume (%)"
+                                    tr(lang, "Volume (%)")
                                 } else {
-                                    "Volume (dB)"
+                                    tr(lang, "Volume (dB)")
                                 });
-                                ui.strong("Mono");
-                                ui.strong("Balance");
-                                ui.strong("Sync Offset");
-                                ui.strong("Audio Monitoring");
-                                ui.strong("Tracks");
+                                ui.strong(tr(lang, "Mono"));
+                                ui.strong(tr(lang, "Balance"));
+                                ui.strong(tr(lang, "Sync Offset"));
+                                ui.strong(tr(lang, "Audio Monitoring"));
+                                ui.strong(tr(lang, "Tracks"));
                                 ui.end_row();
 
                                 for row in &rows {
@@ -222,16 +227,18 @@ pub fn render_adv_audio_dialog(
                                         ui.label(&row.name);
                                         if row.muted {
                                             ui.label(
-                                                RichText::new("(Muted)").small().color(RED),
+                                                RichText::new(tr(lang, "(Muted)")).small().color(RED),
                                             );
                                         }
                                     });
 
                                     // 2. Status
                                     if row.active {
-                                        ui.label(RichText::new("Active").color(GREEN));
+                                        ui.label(RichText::new(tr(lang, "Active")).color(GREEN));
                                     } else {
-                                        ui.label(RichText::new("Inactive").color(TEXT_MUTED));
+                                        ui.label(
+                                            RichText::new(tr(lang, "Inactive")).color(TEXT_MUTED),
+                                        );
                                     }
 
                                     // 3. Volume (dB or %)
@@ -276,12 +283,16 @@ pub fn render_adv_audio_dialog(
                                     // 5. Balance (L - R)
                                     let mut bal = row.balance;
                                     ui.horizontal(|ui| {
-                                        ui.label(RichText::new("L").small().color(TEXT_MUTED));
+                                        ui.label(
+                                            RichText::new(tr(lang, "L")).small().color(TEXT_MUTED),
+                                        );
                                         let resp = ui.add(
                                             egui::Slider::new(&mut bal, 0.0..=1.0)
                                                 .show_value(false),
                                         );
-                                        ui.label(RichText::new("R").small().color(TEXT_MUTED));
+                                        ui.label(
+                                            RichText::new(tr(lang, "R")).small().color(TEXT_MUTED),
+                                        );
                                         if resp.double_clicked() {
                                             bal = 0.5;
                                             mutations.push(AudioMutation::Balance(row.id, 0.5));
@@ -306,7 +317,7 @@ pub fn render_adv_audio_dialog(
                                     // 7. Monitoring
                                     let mut mon = row.monitoring;
                                     egui::ComboBox::from_id_salt(("adv_audio_mon", row.id))
-                                        .selected_text(monitoring_label(mon))
+                                        .selected_text(tr(lang, monitoring_label(mon)))
                                         .width(190.0)
                                         .show_ui(ui, |ui| {
                                             for opt in [
@@ -318,7 +329,7 @@ pub fn render_adv_audio_dialog(
                                                     .selectable_value(
                                                         &mut mon,
                                                         opt,
-                                                        monitoring_label(opt),
+                                                        tr(lang, monitoring_label(opt)),
                                                     )
                                                     .changed()
                                                 {

@@ -31,6 +31,7 @@ use robs_migrate::default_robs_config_dir;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, info, warn};
 
+use crate::i18n::{active_language, tr};
 use crate::icons::{Icon, paint_icon};
 use crate::state::UiState;
 use crate::theme::{
@@ -1711,6 +1712,7 @@ pub fn render_updater_dialog(ctx: &egui::Context, ui_state: &mut UiState) {
         return;
     }
 
+    let lang = active_language(ctx);
     let mut open = ui_state.show_updater;
     let mut close_clicked = false;
     let mut trigger_check = false;
@@ -1727,7 +1729,7 @@ pub fn render_updater_dialog(ctx: &egui::Context, ui_state: &mut UiState) {
         egui::pos2(x, y)
     };
 
-    egui::Window::new("ROBS Studio Updates")
+    egui::Window::new(tr(lang, "ROBS Studio Updates"))
         .id(egui::Id::unique("robs_updater_window"))
         .open(&mut open)
         .resizable(true)
@@ -1749,14 +1751,16 @@ pub fn render_updater_dialog(ctx: &egui::Context, ui_state: &mut UiState) {
                         match &status_snapshot {
                             UpdateStatus::UpdateAvailable { release, .. } => {
                                 let install_btn = egui::Button::new(
-                                    RichText::new("Download & Install").strong().color(TEXT),
+                                    RichText::new(tr(lang, "Download & Install"))
+                                        .strong()
+                                        .color(TEXT),
                                 )
                                 .fill(PRIMARY);
                                 if ui.add(install_btn).clicked() {
                                     trigger_install = Some(release.clone());
                                 }
                                 if !release.html_url.is_empty()
-                                    && ui.button("View on GitHub").clicked()
+                                    && ui.button(tr(lang, "View on GitHub")).clicked()
                                 {
                                     open_url = Some(release.html_url.clone());
                                 }
@@ -1764,23 +1768,25 @@ pub fn render_updater_dialog(ctx: &egui::Context, ui_state: &mut UiState) {
                             UpdateStatus::Error { release, .. } => {
                                 if let Some(rel) = release {
                                     let retry_btn = egui::Button::new(
-                                        RichText::new("Retry Download").strong().color(TEXT),
+                                        RichText::new(tr(lang, "Retry Download"))
+                                            .strong()
+                                            .color(TEXT),
                                     )
                                     .fill(PRIMARY);
                                     if ui.add(retry_btn).clicked() {
                                         trigger_install = Some(rel.clone());
                                     }
                                     if !rel.html_url.is_empty()
-                                        && ui.button("Open Release Page").clicked()
+                                        && ui.button(tr(lang, "Open Release Page")).clicked()
                                     {
                                         open_url = Some(rel.html_url.clone());
                                     }
-                                } else if ui.button("Retry Check").clicked() {
+                                } else if ui.button(tr(lang, "Retry Check")).clicked() {
                                     trigger_check = true;
                                 }
                             }
                             UpdateStatus::Idle | UpdateStatus::UpToDate { .. } => {
-                                if ui.button("Check Again").clicked() {
+                                if ui.button(tr(lang, "Check Again")).clicked() {
                                     trigger_check = true;
                                 }
                             }
@@ -1788,14 +1794,14 @@ pub fn render_updater_dialog(ctx: &egui::Context, ui_state: &mut UiState) {
                             | UpdateStatus::Downloading { .. }
                             | UpdateStatus::Installing { .. }
                             | UpdateStatus::Restarting { .. } => {
-                                ui.add_enabled(false, egui::Button::new("Working..."));
+                                ui.add_enabled(false, egui::Button::new(tr(lang, "Working...")));
                             }
                         }
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let close_label = match &status_snapshot {
-                                UpdateStatus::UpdateAvailable { .. } => "Later",
-                                _ => "Close",
+                                UpdateStatus::UpdateAvailable { .. } => tr(lang, "Later"),
+                                _ => tr(lang, "Close"),
                             };
                             let can_close = !matches!(
                                 status_snapshot,
@@ -1844,6 +1850,7 @@ pub fn render_updater_dialog(ctx: &egui::Context, ui_state: &mut UiState) {
 
 /// Renders the compact Yami header strip with icon, title, and current version info.
 fn render_updater_header(ui: &mut egui::Ui, repo: &str, status: &UpdateStatus) {
+    let lang = active_language(ui.ctx());
     let badge_color = match status {
         UpdateStatus::UpdateAvailable { .. } => PRIMARY_LIGHTER,
         UpdateStatus::UpToDate { .. } => GREEN,
@@ -1873,8 +1880,13 @@ fn render_updater_header(ui: &mut egui::Ui, repo: &str, status: &UpdateStatus) {
                             .size(15.0)
                             .color(TEXT),
                     );
+                    let channel_text = if lang.is_zh() {
+                        format!("发布通道：github.com/{repo}")
+                    } else {
+                        format!("Release channel: github.com/{repo}")
+                    };
                     ui.label(
-                        RichText::new(format!("Release channel: github.com/{repo}"))
+                        RichText::new(channel_text)
                             .size(11.5)
                             .color(TEXT_MUTED),
                     );
@@ -1885,18 +1897,24 @@ fn render_updater_header(ui: &mut egui::Ui, repo: &str, status: &UpdateStatus) {
 
 /// Renders the status-specific content inside the scrollable central updater pane.
 fn render_updater_body(ui: &mut egui::Ui, status: &UpdateStatus) {
+    let lang = active_language(ui.ctx());
     match status {
         UpdateStatus::Idle => {
             ui.label(
-                RichText::new("Click \"Check Again\" to query GitHub Releases for updates.")
-                    .color(TEXT_MUTED),
+                RichText::new(tr(
+                    lang,
+                    "Click \"Check Again\" to query GitHub Releases for updates.",
+                ))
+                .color(TEXT_MUTED),
             );
         }
         UpdateStatus::Checking => {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.add_space(4.0);
-                ui.label(RichText::new("Checking GitHub Releases for updates...").color(TEXT));
+                ui.label(
+                    RichText::new(tr(lang, "Checking GitHub Releases for updates...")).color(TEXT),
+                );
             });
         }
         UpdateStatus::UpToDate {
@@ -1906,26 +1924,38 @@ fn render_updater_body(ui: &mut egui::Ui, status: &UpdateStatus) {
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(
-                    RichText::new("ROBS Studio is up to date.")
+                    RichText::new(tr(lang, "ROBS Studio is up to date."))
                         .strong()
                         .color(GREEN),
                 );
                 ui.add_space(4.0);
-                ui.label(
-                    RichText::new(format!(
+                let detail = if lang.is_zh() {
+                    format!(
+                        "已安装版本 v{CURRENT_VERSION} 与 {checked_repo} 的最新版本（{latest_tag}）一致。"
+                    )
+                } else {
+                    format!(
                         "Installed version v{CURRENT_VERSION} matches the latest release ({latest_tag}) from {checked_repo}."
-                    ))
-                    .color(TEXT_MUTED),
-                );
+                    )
+                };
+                ui.label(RichText::new(detail).color(TEXT_MUTED));
             });
         }
         UpdateStatus::UpdateAvailable { release, kind } => {
             let headline = match kind {
                 UpdateKind::NewerVersion => {
-                    format!("New version available: {}", release.tag_name)
+                    if lang.is_zh() {
+                        format!("有可用新版本：{}", release.tag_name)
+                    } else {
+                        format!("New version available: {}", release.tag_name)
+                    }
                 }
                 UpdateKind::HotfixRefresh => {
-                    format!("Refreshed hotfix build available: {}", release.tag_name)
+                    if lang.is_zh() {
+                        format!("有可用热修复构建：{}", release.tag_name)
+                    } else {
+                        format!("Refreshed hotfix build available: {}", release.tag_name)
+                    }
                 }
             };
 
@@ -1933,27 +1963,37 @@ fn render_updater_body(ui: &mut egui::Ui, status: &UpdateStatus) {
                 ui.set_width(ui.available_width());
                 ui.label(RichText::new(headline).strong().color(PRIMARY_LIGHTER));
                 ui.add_space(4.0);
+                let ver_text = if lang.is_zh() {
+                    format!("版本：v{CURRENT_VERSION} -> {}", release.tag_name)
+                } else {
+                    format!("Version: v{CURRENT_VERSION} -> {}", release.tag_name)
+                };
                 ui.label(
-                    RichText::new(format!(
-                        "Version: v{CURRENT_VERSION} -> {}",
-                        release.tag_name
-                    ))
-                    .monospace()
-                    .size(12.0)
-                    .color(TEXT),
+                    RichText::new(ver_text)
+                        .monospace()
+                        .size(12.0)
+                        .color(TEXT),
                 );
+                let size_raw = format_size_mb(release.asset_size);
+                let size_disp = tr(lang, &size_raw);
+                let pkg_text = if lang.is_zh() {
+                    format!("安装包：{} ({size_disp})", release.asset_name)
+                } else {
+                    format!("Package: {} ({size_disp})", release.asset_name)
+                };
                 ui.label(
-                    RichText::new(format!(
-                        "Package: {} ({})",
-                        release.asset_name,
-                        format_size_mb(release.asset_size)
-                    ))
-                    .size(12.0)
-                    .color(TEXT_MUTED),
+                    RichText::new(pkg_text)
+                        .size(12.0)
+                        .color(TEXT_MUTED),
                 );
                 if !release.published_at.is_empty() {
+                    let pub_text = if lang.is_zh() {
+                        format!("发布时间：{}", release.published_at)
+                    } else {
+                        format!("Published: {}", release.published_at)
+                    };
                     ui.label(
-                        RichText::new(format!("Published: {}", release.published_at))
+                        RichText::new(pub_text)
                             .size(11.5)
                             .color(TEXT_MUTED),
                     );
@@ -1961,7 +2001,12 @@ fn render_updater_body(ui: &mut egui::Ui, status: &UpdateStatus) {
             });
 
             ui.add_space(8.0);
-            ui.label(RichText::new("What's New").strong().size(13.5).color(TEXT));
+            ui.label(
+                RichText::new(tr(lang, "What's New"))
+                    .strong()
+                    .size(13.5)
+                    .color(TEXT),
+            );
             ui.add_space(4.0);
             egui::Frame::group(ui.style())
                 .inner_margin(egui::Margin::same(10))
@@ -1979,15 +2024,18 @@ fn render_updater_body(ui: &mut egui::Ui, status: &UpdateStatus) {
                     ui.label(RichText::new(message).strong().color(TEXT));
                 });
                 ui.add_space(6.0);
-                ui.add(egui::ProgressBar::new(0.45).animate(true).text(format!(
-                    "Downloading {}...",
-                    release.tag_name
-                )));
+                let dl_text = if lang.is_zh() {
+                    format!("正在下载 {}...", release.tag_name)
+                } else {
+                    format!("Downloading {}...", release.tag_name)
+                };
+                ui.add(egui::ProgressBar::new(0.45).animate(true).text(dl_text));
                 ui.add_space(4.0);
                 ui.label(
-                    RichText::new(
+                    RichText::new(tr(
+                        lang,
                         "The update will be verified before replacing the installed executable.",
-                    )
+                    ))
                     .size(11.5)
                     .color(TEXT_MUTED),
                 );
@@ -1999,33 +2047,36 @@ fn render_updater_body(ui: &mut egui::Ui, status: &UpdateStatus) {
                 ui.horizontal(|ui| {
                     ui.spinner();
                     ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(format!("Installing {}...", release.tag_name))
-                            .strong()
-                            .color(YELLOW),
-                    );
+                    let inst_text = if lang.is_zh() {
+                        format!("正在安装 {}...", release.tag_name)
+                    } else {
+                        format!("Installing {}...", release.tag_name)
+                    };
+                    ui.label(RichText::new(inst_text).strong().color(YELLOW));
                 });
                 ui.add_space(6.0);
-                ui.add(egui::ProgressBar::new(0.85).animate(true).text("Applying update..."));
+                ui.add(
+                    egui::ProgressBar::new(0.85)
+                        .animate(true)
+                        .text(tr(lang, "Applying update...")),
+                );
             });
         }
         UpdateStatus::Restarting { release } => {
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(
-                    RichText::new(format!(
-                        "Update {} installed. Restarting ROBS Studio...",
-                        release.tag_name
-                    ))
-                    .strong()
-                    .color(GREEN),
-                );
+                let restart_text = if lang.is_zh() {
+                    format!("更新 {} 已安装，正在重启 ROBS Studio...", release.tag_name)
+                } else {
+                    format!("Update {} installed. Restarting ROBS Studio...", release.tag_name)
+                };
+                ui.label(RichText::new(restart_text).strong().color(GREEN));
             });
         }
         UpdateStatus::Error { message, .. } => {
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new("Update Failed").strong().color(RED));
+                ui.label(RichText::new(tr(lang, "Update Failed")).strong().color(RED));
                 ui.add_space(4.0);
                 ui.label(RichText::new(message).color(YELLOW));
             });
@@ -2082,6 +2133,7 @@ fn normalize_release_text_ascii(raw: &str) -> String {
             '\u{00D7}' => out.push('x'),
             '\u{2192}' => out.push_str("->"),
             c if c.is_ascii() => out.push(c),
+            c if !c.is_control() => out.push(c),
             _ => {}
         }
     }
@@ -2164,10 +2216,12 @@ fn parse_release_notes(raw: &str) -> Vec<ReleaseNoteBlock> {
 /// Renders parsed GitHub release notes with clean OBS Studio-style section headings,
 /// aligned bullet dots, bold feature lead-ins, and comfortable typography.
 fn render_release_notes_markdown(ui: &mut egui::Ui, raw: &str) {
+    let lang = active_language(ui.ctx());
     let blocks = parse_release_notes(raw);
     if blocks.is_empty() {
         ui.label(
-            RichText::new("No release notes were provided for this release.").color(TEXT_MUTED),
+            RichText::new(tr(lang, "No release notes were provided for this release."))
+                .color(TEXT_MUTED),
         );
         return;
     }

@@ -10,7 +10,7 @@
 //! All legacy OBS Yami dark color constants (`BG_WINDOW`, `BG_BASE`, `PRIMARY`, etc.) and
 //! [`apply_yami_theme`] / [`yami_dock_style`] remain available for backwards compatibility.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use egui::epaint::text::{HintingTarget, SmoothHinting};
@@ -106,6 +106,9 @@ const NATIVE_PROPORTIONAL_FONT: &str = "robs_native_proportional";
 
 /// Internal `egui::FontDefinitions` key for the native OS monospace font.
 const NATIVE_MONOSPACE_FONT: &str = "robs_native_monospace";
+
+/// Internal `egui::FontDefinitions` key for the native OS CJK fallback font.
+const NATIVE_CJK_FONT: &str = "robs_native_cjk";
 
 /// Temp-memory key holding the currently active [`ThemePalette`] on an `egui::Context`.
 const ACTIVE_PALETTE_KEY: &str = "robs_active_theme_palette";
@@ -682,6 +685,7 @@ pub fn preview_accessibility_override(ctx: &egui::Context) -> Option<Accessibili
 struct NativeFontBytes {
     proportional: Option<Vec<u8>>,
     monospace: Option<Vec<u8>>,
+    cjk: Option<Vec<u8>>,
 }
 
 /// Process-wide cache so native font files are read from disk at most once.
@@ -733,6 +737,48 @@ fn monospace_font_candidates() -> &'static [&'static str] {
     }
 }
 
+/// Candidate filesystem paths for a native OS CJK (Chinese/Japanese/Korean) fallback font.
+fn cjk_font_candidates() -> Vec<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        let win_dir = std::env::var_os("WINDIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        let fonts_dir = win_dir.join("Fonts");
+        vec![
+            fonts_dir.join("msyh.ttc"),
+            PathBuf::from(r"C:\Windows\Fonts\msyh.ttc"),
+            fonts_dir.join("msyh.ttf"),
+            fonts_dir.join("Deng.ttf"),
+            fonts_dir.join("simhei.ttf"),
+            fonts_dir.join("simsun.ttc"),
+            fonts_dir.join("NotoSansSC-VF.ttf"),
+        ]
+    }
+    #[cfg(target_os = "macos")]
+    {
+        vec![
+            PathBuf::from("/System/Library/Fonts/PingFang.ttc"),
+            PathBuf::from("/System/Library/Fonts/STHeiti Light.ttc"),
+            PathBuf::from("/System/Library/Fonts/Hiragino Sans GB.ttc"),
+            PathBuf::from("/System/Library/Fonts/Supplemental/Songti.ttc"),
+        ]
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        vec![
+            PathBuf::from("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
+            PathBuf::from("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"),
+            PathBuf::from("/usr/share/fonts/opentype/noto/NotoSansSC-Regular.otf"),
+            PathBuf::from("/usr/share/fonts/truetype/noto/NotoSansSC-Regular.ttf"),
+            PathBuf::from("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc"),
+            PathBuf::from("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"),
+            PathBuf::from("/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc"),
+            PathBuf::from("/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf"),
+        ]
+    }
+}
+
 /// Reads the first existing, non-empty font file from `candidates`.
 fn load_first_existing_font(candidates: &[&str]) -> Option<Vec<u8>> {
     for path_str in candidates {
@@ -746,11 +792,24 @@ fn load_first_existing_font(candidates: &[&str]) -> Option<Vec<u8>> {
     None
 }
 
-/// Loads (and caches once per process) the host OS's native proportional and monospace fonts.
+/// Reads the first existing, non-empty font file from owned [`PathBuf`] candidates.
+fn load_first_existing_font_paths(candidates: &[PathBuf]) -> Option<Vec<u8>> {
+    for path in candidates {
+        if let Ok(bytes) = std::fs::read(path) {
+            if !bytes.is_empty() {
+                return Some(bytes);
+            }
+        }
+    }
+    None
+}
+
+/// Loads (and caches once per process) the host OS's native proportional, monospace, and CJK fonts.
 fn native_font_bytes() -> &'static NativeFontBytes {
     NATIVE_FONT_CACHE.get_or_init(|| NativeFontBytes {
         proportional: load_first_existing_font(proportional_font_candidates()),
         monospace: load_first_existing_font(monospace_font_candidates()),
+        cjk: load_first_existing_font_paths(&cjk_font_candidates()),
     })
 }
 
@@ -772,11 +831,23 @@ fn crisp_desktop_font_tweak() -> FontTweak {
 
 /// Builds [`FontDefinitions`] placing any available native OS proportional/monospace fonts
 /// at priority index `0` while retaining all of `egui`'s built-in fonts as fallbacks.
+#[cfg(test)]
 fn build_native_font_definitions(
     proportional: Option<&[u8]>,
     monospace: Option<&[u8]>,
 ) -> Option<FontDefinitions> {
-    if proportional.is_none() && monospace.is_none() {
+    build_native_font_definitions_with_cjk(proportional, monospace, None)
+}
+
+/// Builds [`FontDefinitions`] placing any available native OS proportional/monospace fonts
+/// at priority index `0`, followed immediately by a native CJK fallback font (when available),
+/// while retaining all of `egui`'s built-in fonts as secondary fallbacks.
+fn build_native_font_definitions_with_cjk(
+    proportional: Option<&[u8]>,
+    monospace: Option<&[u8]>,
+    cjk: Option<&[u8]>,
+) -> Option<FontDefinitions> {
+    if proportional.is_none() && monospace.is_none() && cjk.is_none() {
         return None;
     }
 
@@ -798,7 +869,7 @@ fn build_native_font_definitions(
 
     if let Some(bytes) = monospace {
         let mut data = FontData::from_owned(bytes.to_vec());
-        data.tweak = crisp_tweak;
+        data.tweak = crisp_tweak.clone();
         fonts
             .font_data
             .insert(NATIVE_MONOSPACE_FONT.to_owned(), Arc::new(data));
@@ -809,15 +880,37 @@ fn build_native_font_definitions(
             .insert(0, NATIVE_MONOSPACE_FONT.to_owned());
     }
 
+    if let Some(bytes) = cjk {
+        let mut data = FontData::from_owned(bytes.to_vec());
+        data.tweak = crisp_tweak;
+        fonts
+            .font_data
+            .insert(NATIVE_CJK_FONT.to_owned(), Arc::new(data));
+        let prop_idx = usize::from(proportional.is_some());
+        fonts
+            .families
+            .entry(FontFamily::Proportional)
+            .or_default()
+            .insert(prop_idx, NATIVE_CJK_FONT.to_owned());
+
+        let mono_idx = usize::from(monospace.is_some());
+        fonts
+            .families
+            .entry(FontFamily::Monospace)
+            .or_default()
+            .insert(mono_idx, NATIVE_CJK_FONT.to_owned());
+    }
+
     Some(fonts)
 }
 
-/// Installs native operating-system UI and monospace fonts into `ctx` at most once.
+/// Installs native operating-system UI, monospace, and CJK fallback fonts into `ctx` at most once.
 ///
 /// Replaces `egui`'s thin default `Ubuntu-Light` with crisp native fonts (`Segoe UI` +
-/// `Consolas` on Windows, `SFNS`/`Helvetica` + `Menlo` on macOS, `DejaVuSans`/`LiberationSans`
-/// + `DejaVuSansMono` on Linux) while preserving `egui`'s bundled fonts as fallbacks, and
-/// disables blurry sub-pixel horizontal binning with full TrueType grid-fitting enabled.
+/// `Consolas` + `Microsoft YaHei` on Windows, `SFNS`/`Helvetica` + `Menlo` + `PingFang` on macOS,
+/// `DejaVuSans`/`LiberationSans` + `DejaVuSansMono` + `Noto Sans CJK`/`WenQuanYi` on Linux) while
+/// preserving `egui`'s bundled fonts as fallbacks, and disables blurry sub-pixel horizontal
+/// binning with full TrueType grid-fitting enabled.
 pub fn install_native_fonts(ctx: &egui::Context) {
     let installed_key = Id::unique("robs_native_fonts_installed");
     let should_install = ctx.data_mut(|data| {
@@ -841,9 +934,10 @@ pub fn install_native_fonts(ctx: &egui::Context) {
     });
 
     let cached = native_font_bytes();
-    if let Some(fonts) = build_native_font_definitions(
+    if let Some(fonts) = build_native_font_definitions_with_cjk(
         cached.proportional.as_deref(),
         cached.monospace.as_deref(),
+        cached.cjk.as_deref(),
     ) {
         ctx.set_fonts(fonts);
     }
@@ -1393,6 +1487,29 @@ mod tests {
             mono_family.len() > 1,
             "default egui fallback fonts must remain after native monospace font"
         );
+    }
+
+    #[test]
+    fn native_font_definitions_insert_cjk_fallback_after_primary_fonts() {
+        let defs = build_native_font_definitions_with_cjk(
+            Some(b"fake-prop"),
+            Some(b"fake-mono"),
+            Some(b"fake-cjk"),
+        )
+        .expect("should build definitions when CJK font exists");
+
+        let prop_family = &defs.families[&FontFamily::Proportional];
+        assert_eq!(prop_family[0], NATIVE_PROPORTIONAL_FONT);
+        assert_eq!(prop_family[1], NATIVE_CJK_FONT);
+
+        let mono_family = &defs.families[&FontFamily::Monospace];
+        assert_eq!(mono_family[0], NATIVE_MONOSPACE_FONT);
+        assert_eq!(mono_family[1], NATIVE_CJK_FONT);
+
+        let cjk_only = build_native_font_definitions_with_cjk(None, None, Some(b"fake-cjk"))
+            .expect("should build definitions with CJK font alone");
+        assert_eq!(cjk_only.families[&FontFamily::Proportional][0], NATIVE_CJK_FONT);
+        assert_eq!(cjk_only.families[&FontFamily::Monospace][0], NATIVE_CJK_FONT);
     }
 
     #[test]

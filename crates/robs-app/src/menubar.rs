@@ -890,6 +890,8 @@ fn render_view_menu(
         mut show_status_bar,
         mut show_safe_areas,
         mut show_spacing_helpers,
+        mut show_grid,
+        mut snap_grid,
     ) = {
         let eng = runtime.engine.read();
         let ui_cfg = &eng.global.ui;
@@ -902,6 +904,8 @@ fn render_view_menu(
             ui_cfg.show_status_bar,
             ui_cfg.show_safe_areas,
             ui_cfg.show_spacing_helpers,
+            ui_cfg.snap.show_grid,
+            ui_cfg.snap.snap_grid,
         )
     };
 
@@ -1014,6 +1018,18 @@ fn render_view_menu(
             .changed()
         {
             runtime.engine.write().global.ui.show_spacing_helpers = show_spacing_helpers;
+            ui.close();
+        }
+        if ui.checkbox(&mut show_grid, "Alignment Grid").changed() {
+            let mut eng = runtime.engine.write();
+            eng.global.ui.snap.show_grid = show_grid;
+            if show_grid {
+                eng.global.ui.snap.snap_grid = true;
+            }
+            ui.close();
+        }
+        if ui.checkbox(&mut snap_grid, "Snap to Grid").changed() {
+            runtime.engine.write().global.ui.snap.snap_grid = snap_grid;
             ui.close();
         }
 

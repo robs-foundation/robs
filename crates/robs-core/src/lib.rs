@@ -48,7 +48,7 @@ pub use crate::telemetry::{
 };
 pub use crate::transform::{
     Aabb, ComputedTransform, HandleKind, SnapConfig, SnapGuide, SnapResult, Transform2D,
-    compute_snap,
+    compute_resize_snap, compute_snap,
 };
 pub use crate::types::{
     AccessibilityPreset, AdvancedRecType, Alignment, AudioInfo, BlendMethod, BlendMode, BoundsType,

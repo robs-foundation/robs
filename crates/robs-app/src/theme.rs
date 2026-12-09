@@ -13,9 +13,10 @@
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
+use egui::epaint::text::{HintingTarget, SmoothHinting};
 use egui::{
-    Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Id, Margin, Stroke,
-    Style, TextStyle, Visuals,
+    Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, FontTweak, Id, Margin,
+    Stroke, Style, TextStyle, Visuals,
 };
 use robs_core::{AccessibilityConfig, UiConfig, UiDensity};
 
@@ -753,6 +754,22 @@ fn native_font_bytes() -> &'static NativeFontBytes {
     })
 }
 
+/// Builds crisp desktop [`FontTweak`] settings that enable full TrueType horizontal + vertical
+/// grid-fitting and disable blurry sub-pixel horizontal binning on 1x/high-DPI desktop screens.
+#[must_use]
+fn crisp_desktop_font_tweak() -> FontTweak {
+    FontTweak {
+        hinting: Some(true),
+        hinting_target: HintingTarget::Smooth(SmoothHinting {
+            light: false,
+            symmetric_rendering: false,
+            preserve_linear_metrics: false,
+        }),
+        subpixel_binning: Some(false),
+        ..FontTweak::default()
+    }
+}
+
 /// Builds [`FontDefinitions`] placing any available native OS proportional/monospace fonts
 /// at priority index `0` while retaining all of `egui`'s built-in fonts as fallbacks.
 fn build_native_font_definitions(
@@ -764,12 +781,14 @@ fn build_native_font_definitions(
     }
 
     let mut fonts = FontDefinitions::default();
+    let crisp_tweak = crisp_desktop_font_tweak();
 
     if let Some(bytes) = proportional {
-        fonts.font_data.insert(
-            NATIVE_PROPORTIONAL_FONT.to_owned(),
-            Arc::new(FontData::from_owned(bytes.to_vec())),
-        );
+        let mut data = FontData::from_owned(bytes.to_vec());
+        data.tweak = crisp_tweak.clone();
+        fonts
+            .font_data
+            .insert(NATIVE_PROPORTIONAL_FONT.to_owned(), Arc::new(data));
         fonts
             .families
             .entry(FontFamily::Proportional)
@@ -778,10 +797,11 @@ fn build_native_font_definitions(
     }
 
     if let Some(bytes) = monospace {
-        fonts.font_data.insert(
-            NATIVE_MONOSPACE_FONT.to_owned(),
-            Arc::new(FontData::from_owned(bytes.to_vec())),
-        );
+        let mut data = FontData::from_owned(bytes.to_vec());
+        data.tweak = crisp_tweak;
+        fonts
+            .font_data
+            .insert(NATIVE_MONOSPACE_FONT.to_owned(), Arc::new(data));
         fonts
             .families
             .entry(FontFamily::Monospace)
@@ -796,7 +816,8 @@ fn build_native_font_definitions(
 ///
 /// Replaces `egui`'s thin default `Ubuntu-Light` with crisp native fonts (`Segoe UI` +
 /// `Consolas` on Windows, `SFNS`/`Helvetica` + `Menlo` on macOS, `DejaVuSans`/`LiberationSans`
-/// + `DejaVuSansMono` on Linux) while preserving `egui`'s bundled fonts as fallbacks.
+/// + `DejaVuSansMono` on Linux) while preserving `egui`'s bundled fonts as fallbacks, and
+/// disables blurry sub-pixel horizontal binning with full TrueType grid-fitting enabled.
 pub fn install_native_fonts(ctx: &egui::Context) {
     let installed_key = Id::unique("robs_native_fonts_installed");
     let should_install = ctx.data_mut(|data| {
@@ -811,6 +832,13 @@ pub fn install_native_fonts(ctx: &egui::Context) {
     if !should_install {
         return;
     }
+
+    // Disable epaint's blurry 4-bin fractional subpixel horizontal rasterization and enable
+    // full pixel-grid font hinting across both dark and light styles so UI text is razor-sharp.
+    ctx.all_styles_mut(|style| {
+        style.visuals.text_options.font_hinting = true;
+        style.visuals.text_options.subpixel_binning = false;
+    });
 
     let cached = native_font_bytes();
     if let Some(fonts) = build_native_font_definitions(
@@ -876,7 +904,7 @@ fn configure_obs_style(style: &mut Style, palette: &ThemePalette, density: UiDen
         .insert(TextStyle::Button, FontId::new(13.0 * scale, FontFamily::Proportional));
     style.text_styles.insert(
         TextStyle::Monospace,
-        FontId::new(12.5 * scale, FontFamily::Monospace),
+        FontId::new(12.0 * scale, FontFamily::Monospace),
     );
     style.text_styles.insert(
         TextStyle::Heading,
@@ -924,6 +952,8 @@ fn configure_obs_style(style: &mut Style, palette: &ThemePalette, density: UiDen
     let radius = CornerRadius::same(4);
 
     visuals.dark_mode = palette.is_dark;
+    visuals.text_options.font_hinting = true;
+    visuals.text_options.subpixel_binning = false;
     visuals.override_text_color = None;
     visuals.panel_fill = palette.bg_window;
     visuals.window_fill = palette.bg_base;
@@ -1376,5 +1406,17 @@ mod tests {
                 .unwrap_or(false)
         });
         assert!(installed);
+        let (hinting, subpixel) = {
+            let style = ctx.global_style();
+            (
+                style.visuals.text_options.font_hinting,
+                style.visuals.text_options.subpixel_binning,
+            )
+        };
+        assert!(hinting, "font hinting must be enabled for crisp text");
+        assert!(
+            !subpixel,
+            "subpixel binning must be disabled to prevent blurry desktop text"
+        );
     }
 }

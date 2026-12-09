@@ -523,15 +523,15 @@ fn paint_truncated_label(
     text: &str,
     font_id: FontId,
     color: Color32,
-    bold: bool,
+    _bold: bool,
 ) {
     let mut job = LayoutJob::single_section(text.to_owned(), TextFormat::simple(font_id, color));
     job.wrap = TextWrapping::truncate_at_width(max_width.max(8.0));
     let galley = painter.layout_job(job);
-    let pos = egui::pos2(left_center.x, left_center.y - galley.size().y * 0.5);
-    if bold {
-        painter.galley(egui::pos2(pos.x + 0.45, pos.y), galley.clone(), color);
-    }
+    let pos = egui::pos2(
+        left_center.x.round(),
+        (left_center.y - galley.size().y * 0.5).round(),
+    );
     painter.galley(pos, galley, color);
 }
 

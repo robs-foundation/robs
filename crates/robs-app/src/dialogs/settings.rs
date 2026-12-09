@@ -1044,6 +1044,54 @@ fn render_general_tab(ui: &mut egui::Ui, global: &mut GlobalConfig) {
                             .suffix(" px"),
                     );
                     ui.end_row();
+
+                    ui.label("Grid Divisions:");
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::DragValue::new(&mut global.ui.snap.grid_divisions)
+                                .speed(0.25)
+                                .range(2..=32)
+                                .suffix(" per axis"),
+                        );
+                        for (divs, lbl) in [(3, "3x3"), (4, "4x4"), (8, "8x8")] {
+                            if ui
+                                .selectable_label(global.ui.snap.grid_divisions == divs, lbl)
+                                .clicked()
+                            {
+                                global.ui.snap.grid_divisions = divs;
+                            }
+                        }
+                    });
+                    ui.end_row();
+
+                    ui.label("Angle Snap Grid:");
+                    let cur_angle = global.ui.snap.angle_snap_deg;
+                    let angle_label = if cur_angle <= 0.0 {
+                        "Off".to_owned()
+                    } else {
+                        format!("{cur_angle:.0} deg")
+                    };
+                    egui::ComboBox::from_id_salt("settings_angle_snap_combo")
+                        .selected_text(angle_label)
+                        .width(120.0)
+                        .show_ui(ui, |ui| {
+                            for (deg, lbl) in [
+                                (0.0_f32, "Off"),
+                                (5.0, "5 deg"),
+                                (15.0, "15 deg (Default)"),
+                                (30.0, "30 deg"),
+                                (45.0, "45 deg"),
+                                (90.0, "90 deg"),
+                            ] {
+                                if ui
+                                    .selectable_label((cur_angle - deg).abs() < 0.1, lbl)
+                                    .clicked()
+                                {
+                                    global.ui.snap.angle_snap_deg = deg;
+                                }
+                            }
+                        });
+                    ui.end_row();
                 });
             ui.checkbox(
                 &mut global.ui.snap.snap_screen_edges,
@@ -1057,6 +1105,14 @@ fn render_general_tab(ui: &mut egui::Ui, global: &mut GlobalConfig) {
                 &mut global.ui.snap.snap_center,
                 "Snap Sources to horizontal and vertical center",
             );
+            if ui
+                .checkbox(&mut global.ui.snap.show_grid, "Show alignment grid overlay")
+                .changed()
+                && global.ui.snap.show_grid
+            {
+                global.ui.snap.snap_grid = true;
+            }
+            ui.checkbox(&mut global.ui.snap.snap_grid, "Snap Sources to alignment grid");
         });
     });
 

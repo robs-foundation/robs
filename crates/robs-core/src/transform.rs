@@ -622,19 +622,27 @@ impl Transform2D {
     }
 }
 
-/// Configuration controlling interactive preview snapping behavior.
+/// Configuration controlling interactive preview snapping and alignment grid behavior.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SnapConfig {
     /// Master toggle enabling or disabling snapping.
     pub enabled: bool,
-    /// Maximum capture distance in canvas pixels for an edge or center snap.
+    /// Maximum capture distance in canvas pixels for an edge, center, or grid snap.
     pub distance_px: f32,
     /// Snap item edges to canvas boundaries (`0`, `canvas_size.x`, `0`, `canvas_size.y`).
     pub snap_screen_edges: bool,
-    /// Snap item center to canvas horizontal and vertical centerlines.
+    /// Snap item edges and center to canvas horizontal and vertical centerlines.
     pub snap_center: bool,
-    /// Snap item edges to other scene items' AABB edges.
+    /// Snap item edges and centers to other scene items' AABB edges and centers.
     pub snap_sources: bool,
+    /// Draw the configurable alignment grid overlay on the preview canvas.
+    pub show_grid: bool,
+    /// Snap item positions and resized edges to the canvas alignment grid divisions.
+    pub snap_grid: bool,
+    /// Number of equal grid divisions per axis (`2..=32`; e.g. `3` = thirds, `4` = quarters).
+    pub grid_divisions: u32,
+    /// Rotation angle snap increment in degrees (`0.0` disables magnetic angle snapping; default `15.0`).
+    pub angle_snap_deg: f32,
 }
 
 impl Default for SnapConfig {
@@ -645,6 +653,10 @@ impl Default for SnapConfig {
             snap_screen_edges: true,
             snap_center: true,
             snap_sources: true,
+            show_grid: false,
+            snap_grid: false,
+            grid_divisions: 4,
+            angle_snap_deg: 15.0,
         }
     }
 }
@@ -716,24 +728,135 @@ pub fn compute_snap(
     }
 
     if cfg.snap_center {
+        let mid_x = canvas_size.x * 0.5;
+        let mid_y = canvas_size.y * 0.5;
         let item_center = item_aabb.center();
-        try_snap_axis(item_center.x, canvas_size.x * 0.5, max_dist, &mut best_x);
-        try_snap_axis(item_center.y, canvas_size.y * 0.5, max_dist, &mut best_y);
+        try_snap_axis(item_center.x, mid_x, max_dist, &mut best_x);
+        try_snap_axis(item_center.y, mid_y, max_dist, &mut best_y);
+        // Also snap item edges to the canvas middle for clean 50/50 split layouts.
+        try_snap_axis(item_aabb.min.x, mid_x, max_dist, &mut best_x);
+        try_snap_axis(item_aabb.max.x, mid_x, max_dist, &mut best_x);
+        try_snap_axis(item_aabb.min.y, mid_y, max_dist, &mut best_y);
+        try_snap_axis(item_aabb.max.y, mid_y, max_dist, &mut best_y);
     }
 
     if cfg.snap_sources {
+        let item_center = item_aabb.center();
         for other in other_aabbs {
-            // Vertical guides: flush (min-min, max-max) and adjacent (min-max, max-min).
+            let other_center = other.center();
+            // Vertical guides: flush (min-min, max-max), adjacent (min-max, max-min), and center.
             try_snap_axis(item_aabb.min.x, other.min.x, max_dist, &mut best_x);
             try_snap_axis(item_aabb.min.x, other.max.x, max_dist, &mut best_x);
             try_snap_axis(item_aabb.max.x, other.min.x, max_dist, &mut best_x);
             try_snap_axis(item_aabb.max.x, other.max.x, max_dist, &mut best_x);
+            try_snap_axis(item_center.x, other_center.x, max_dist, &mut best_x);
 
-            // Horizontal guides: flush (min-min, max-max) and adjacent (min-max, max-min).
+            // Horizontal guides: flush (min-min, max-max), adjacent (min-max, max-min), and center.
             try_snap_axis(item_aabb.min.y, other.min.y, max_dist, &mut best_y);
             try_snap_axis(item_aabb.min.y, other.max.y, max_dist, &mut best_y);
             try_snap_axis(item_aabb.max.y, other.min.y, max_dist, &mut best_y);
             try_snap_axis(item_aabb.max.y, other.max.y, max_dist, &mut best_y);
+            try_snap_axis(item_center.y, other_center.y, max_dist, &mut best_y);
+        }
+    }
+
+    if cfg.snap_grid && cfg.grid_divisions >= 2 {
+        let divs = cfg.grid_divisions.clamp(2, 32);
+        let item_center = item_aabb.center();
+        for i in 1..divs {
+            let gx = canvas_size.x * (i as f32 / divs as f32);
+            try_snap_axis(item_aabb.min.x, gx, max_dist, &mut best_x);
+            try_snap_axis(item_aabb.max.x, gx, max_dist, &mut best_x);
+            try_snap_axis(item_center.x, gx, max_dist, &mut best_x);
+
+            let gy = canvas_size.y * (i as f32 / divs as f32);
+            try_snap_axis(item_aabb.min.y, gy, max_dist, &mut best_y);
+            try_snap_axis(item_aabb.max.y, gy, max_dist, &mut best_y);
+            try_snap_axis(item_center.y, gy, max_dist, &mut best_y);
+        }
+    }
+
+    let mut delta = Vec2::ZERO;
+    let mut guides = Vec::new();
+    if let Some((dx, guide_x)) = best_x {
+        delta.x = dx;
+        guides.push(SnapGuide::Vertical(guide_x));
+    }
+    if let Some((dy, guide_y)) = best_y {
+        delta.y = dy;
+        guides.push(SnapGuide::Horizontal(guide_y));
+    }
+
+    SnapResult { delta, guides }
+}
+
+/// Computes snapping adjustments and guide lines for resizing or cropping one or two active
+/// moving edges (`edge_x` and/or `edge_y`) against canvas edges, canvas middle, optional
+/// alignment grid lines, and other scene sources' edges & centers.
+#[must_use]
+pub fn compute_resize_snap(
+    edge_x: Option<f32>,
+    edge_y: Option<f32>,
+    canvas_size: Vec2,
+    other_aabbs: &[Aabb],
+    cfg: &SnapConfig,
+) -> SnapResult {
+    if !cfg.enabled || cfg.distance_px <= 0.0 || !cfg.distance_px.is_finite() {
+        return SnapResult {
+            delta: Vec2::ZERO,
+            guides: Vec::new(),
+        };
+    }
+
+    let max_dist = cfg.distance_px;
+    let mut best_x: Option<(f32, f32)> = None;
+    let mut best_y: Option<(f32, f32)> = None;
+
+    if let Some(ex) = edge_x {
+        if cfg.snap_screen_edges {
+            try_snap_axis(ex, 0.0, max_dist, &mut best_x);
+            try_snap_axis(ex, canvas_size.x, max_dist, &mut best_x);
+        }
+        if cfg.snap_center {
+            try_snap_axis(ex, canvas_size.x * 0.5, max_dist, &mut best_x);
+        }
+        if cfg.snap_sources {
+            for other in other_aabbs {
+                try_snap_axis(ex, other.min.x, max_dist, &mut best_x);
+                try_snap_axis(ex, other.max.x, max_dist, &mut best_x);
+                try_snap_axis(ex, other.center().x, max_dist, &mut best_x);
+            }
+        }
+        if cfg.snap_grid && cfg.grid_divisions >= 2 {
+            let divs = cfg.grid_divisions.clamp(2, 32);
+            for i in 1..divs {
+                let gx = canvas_size.x * (i as f32 / divs as f32);
+                try_snap_axis(ex, gx, max_dist, &mut best_x);
+            }
+        }
+    }
+
+    if let Some(ey) = edge_y {
+        if cfg.snap_screen_edges {
+            try_snap_axis(ey, 0.0, max_dist, &mut best_y);
+            try_snap_axis(ey, canvas_size.y, max_dist, &mut best_y);
+        }
+        if cfg.snap_center {
+            try_snap_axis(ey, canvas_size.y * 0.5, max_dist, &mut best_y);
+        }
+        if cfg.snap_sources {
+            for other in other_aabbs {
+                try_snap_axis(ey, other.min.y, max_dist, &mut best_y);
+                try_snap_axis(ey, other.max.y, max_dist, &mut best_y);
+                try_snap_axis(ey, other.center().y, max_dist, &mut best_y);
+            }
+        }
+        if cfg.snap_grid && cfg.grid_divisions >= 2 {
+            let divs = cfg.grid_divisions.clamp(2, 32);
+            for i in 1..divs {
+                let gy = canvas_size.y * (i as f32 / divs as f32);
+                try_snap_axis(ey, gy, max_dist, &mut best_y);
+            }
         }
     }
 
@@ -1348,5 +1471,76 @@ mod tests {
         );
         assert_eq!(r_miss.delta, Vec2::ZERO);
         assert!(r_miss.guides.is_empty());
+    }
+
+    #[test]
+    fn resize_and_grid_snapping_hit_edges_middle_grid_and_sources() {
+        let canvas = Vec2::new(1920.0, 1080.0);
+        let cfg = SnapConfig {
+            snap_grid: true,
+            grid_divisions: 4, // X: 480, 960, 1440; Y: 270, 540, 810
+            ..SnapConfig::default()
+        };
+
+        // Resize right edge near canvas center (960) and bottom edge near 3/4 grid line (810).
+        let res = compute_resize_snap(Some(954.0), Some(816.0), canvas, &[], &cfg);
+        assert_vec2_approx(res.delta, Vec2::new(6.0, -6.0));
+        assert_eq!(
+            res.guides,
+            vec![SnapGuide::Vertical(960.0), SnapGuide::Horizontal(810.0)]
+        );
+
+        // Resize edge near canvas edge (1920) & grid line (270).
+        let res_edge = compute_resize_snap(Some(1914.0), Some(265.0), canvas, &[], &cfg);
+        assert_vec2_approx(res_edge.delta, Vec2::new(6.0, 5.0));
+        assert_eq!(
+            res_edge.guides,
+            vec![SnapGuide::Vertical(1920.0), SnapGuide::Horizontal(270.0)]
+        );
+
+        // Dragging item edge to canvas horizontal/vertical middle (split-screen).
+        let split = compute_snap(
+            Aabb {
+                min: Vec2::new(0.0, 0.0),
+                max: Vec2::new(956.0, 545.0),
+            },
+            canvas,
+            &[],
+            &SnapConfig::default(),
+        );
+        assert_vec2_approx(split.delta, Vec2::new(0.0, 0.0));
+        assert_eq!(
+            split.guides,
+            vec![SnapGuide::Vertical(0.0), SnapGuide::Horizontal(0.0)]
+        );
+
+        // Item placed with left edge at 955 snaps cleanly to canvas middle X = 960.
+        let right_half = compute_snap(
+            Aabb {
+                min: Vec2::new(955.0, 100.0),
+                max: Vec2::new(1500.0, 400.0),
+            },
+            canvas,
+            &[],
+            &SnapConfig::default(),
+        );
+        assert_vec2_approx(right_half.delta, Vec2::new(5.0, 0.0));
+        assert_eq!(right_half.guides, vec![SnapGuide::Vertical(960.0)]);
+
+        // Move item near 1/4 grid line (480, 270) when snap_grid is enabled.
+        let grid_move = compute_snap(
+            Aabb {
+                min: Vec2::new(485.0, 266.0),
+                max: Vec2::new(685.0, 366.0),
+            },
+            canvas,
+            &[],
+            &cfg,
+        );
+        assert_vec2_approx(grid_move.delta, Vec2::new(-5.0, 4.0));
+        assert_eq!(
+            grid_move.guides,
+            vec![SnapGuide::Vertical(480.0), SnapGuide::Horizontal(270.0)]
+        );
     }
 }

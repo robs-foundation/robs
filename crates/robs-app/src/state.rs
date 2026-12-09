@@ -155,6 +155,8 @@ pub struct PreviewState {
     pub hovered_item: Option<SceneItemId>,
     /// Snap alignment guides computed during the active drag interaction.
     pub active_guides: Vec<SnapGuide>,
+    /// Active rotation angle-grid overlay `(center_canvas, angle_deg, snapped)` while rotating.
+    pub active_rotation_overlay: Option<(Vec2, f32, bool)>,
     /// Active item body/handle drag operation, if any.
     pub drag: Option<PreviewDrag>,
     /// Screen-space starting point of an active rubber-band marquee selection.

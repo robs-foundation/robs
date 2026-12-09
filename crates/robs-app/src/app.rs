@@ -62,21 +62,20 @@ const UI_MAX_PREVIEW_REPAINT_INTERVAL: Duration = Duration::from_millis(3);
 /// so audio meters & clock stay live while idle CPU drops to ~2%.
 const UI_STATIC_IDLE_REPAINT_INTERVAL: Duration = Duration::from_millis(66);
 
-/// UI repaint cadence when ROBS is unfocused and visible on a secondary monitor (`~20 Hz`)
-/// so it never competes with foreground games for GPU/CPU queues or DWM flip-model slots.
-const UI_UNFOCUSED_REPAINT_INTERVAL: Duration = Duration::from_millis(50);
+/// UI repaint cadence when ROBS is unfocused and visible on a secondary monitor (`~60 Hz`)
+/// so the live preview stays butter-smooth while gaming without competing for 240 Hz DWM flips.
+const UI_UNFOCUSED_PREVIEW_REPAINT_INTERVAL: Duration = Duration::from_millis(16);
+
+/// UI repaint cadence while focused AND actively recording/streaming (`~120 Hz` max) so egui
+/// stays silky smooth without stealing GPU/DWM headroom from foreground games & NVENC.
+const UI_RECORDING_FOCUSED_REPAINT_INTERVAL: Duration = Duration::from_millis(8);
 
 /// UI repaint cadence when preview is explicitly disabled by the user (`10 Hz` for timers/meters).
 const UI_PREVIEW_DISABLED_REPAINT_INTERVAL: Duration = Duration::from_millis(100);
 
-/// Video-thread tick cadence when ROBS is unfocused on a secondary monitor AND completely idle
-/// (`30 FPS`) so capture/GPU stop hammering PCIe behind foreground games.
-const IDLE_UNFOCUSED_VIDEO_PERIOD: Duration = Duration::from_millis(33);
-
-/// Video-thread tick cadence when ROBS is completely hidden/minimized AND idle (no active
-/// recording, streaming, replay buffer, or virtual cam) so games suffer zero FPS loss while
-/// background global hotkeys still respond within ~100 ms.
-const IDLE_HIDDEN_VIDEO_PERIOD: Duration = Duration::from_millis(100);
+/// Video-thread tick cadence ONLY when ROBS is minimized to the taskbar AND idle (no active
+/// recording, streaming, replay buffer, or virtual cam): drops cleanly to `30 FPS` (`33 ms`).
+const IDLE_MINIMIZED_VIDEO_PERIOD: Duration = Duration::from_millis(33);
 
 /// Embedded 256×256 transparent RGBA PNG bytes for the ROBS Studio application icon.
 const APP_ICON_PNG: &[u8] = include_bytes!("../../../docs/robs-logo-icon.png");
@@ -480,17 +479,7 @@ mod win_timer {
         ) -> u32;
 
         pub fn CloseHandle(h_object: Handle) -> i32;
-
-        pub fn GetCurrentThread() -> Handle;
-
-        pub fn SetThreadPriority(h_thread: Handle, n_priority: i32) -> i32;
     }
-
-    /// `THREAD_PRIORITY_NORMAL` (`0`) when idle so ROBS never preempts foreground games.
-    pub const THREAD_PRIORITY_NORMAL: i32 = 0;
-
-    /// `THREAD_PRIORITY_HIGHEST` (`2`) only while actively recording/streaming so games never starve 240 FPS encode.
-    pub const THREAD_PRIORITY_HIGHEST: i32 = 2;
 
     const WM_SETICON: u32 = 0x0080;
     const ICON_SMALL: usize = 0;
@@ -869,8 +858,6 @@ impl FrameWakeupThread {
         let worker = thread::Builder::new()
             .name("robs-video-thread".to_owned())
             .spawn(move || {
-                #[cfg(target_os = "windows")]
-                let mut elevated_priority = false;
                 let mut active_timer_res: Option<HighResTimerGuard> = None;
                 let mut last_bg_icon_status = AppIconStatus::Idle;
 
@@ -911,14 +898,12 @@ impl FrameWakeupThread {
                 let mut last_published_ns: u64 = 0;
 
                 while !stop_clone.load(Ordering::Acquire) {
-                    let is_focused_loop = ui_focused.load(Ordering::Relaxed);
-                    let hidden_and_idle =
-                        (ui_minimized.load(Ordering::Relaxed) || ui_occluded) && !output_active_last;
-                    let unfocused_and_idle = !is_focused_loop && !output_active_last;
-                    let period = if hidden_and_idle && runtime.is_some() {
-                        IDLE_HIDDEN_VIDEO_PERIOD
-                    } else if unfocused_and_idle && runtime.is_some() {
-                        IDLE_UNFOCUSED_VIDEO_PERIOD
+                    let is_minimized_loop = ui_minimized.load(Ordering::Relaxed);
+                    // Drop to 30 FPS ONLY when minimized to the taskbar and not recording/streaming;
+                    // stay at full configured canvas FPS whenever visible (focused OR background).
+                    let minimized_and_idle = is_minimized_loop && !output_active_last;
+                    let period = if minimized_and_idle && runtime.is_some() {
+                        IDLE_MINIMIZED_VIDEO_PERIOD
                     } else {
                         let period_ns = period_clone
                             .load(Ordering::Relaxed)
@@ -983,7 +968,8 @@ impl FrameWakeupThread {
                                 );
                             }
                         }
-                        let is_hidden = ui_minimized.load(Ordering::Relaxed) || ui_occluded;
+                        let is_minimized = ui_minimized.load(Ordering::Relaxed);
+                        let is_hidden = is_minimized || ui_occluded;
 
                         let dt_sec = clamp_dt_sec(
                             tick_now.saturating_duration_since(last_tick).as_secs_f32(),
@@ -991,6 +977,7 @@ impl FrameWakeupThread {
                         last_tick = tick_now;
                         let mut desired_fps_now = 60.0_f64;
                         let mut preview_enabled_now = true;
+                        let mut any_output_now = output_active_last;
                         let mut video_gen_now = last_painted_video_gen;
                         if let Some(mut rt) = rt_arc.try_lock_for(Duration::from_millis(12)) {
                             // Keep video thread target FPS synchronized with profile even while unfocused/minimized.
@@ -1020,9 +1007,9 @@ impl FrameWakeupThread {
                                 clamp_wakeup_period_ns(desired_period),
                                 Ordering::Relaxed,
                             );
-                            if !any_output && !is_focused {
+                            if !any_output && is_minimized {
                                 rt.set_capture_period_override_ns(
-                                    IDLE_UNFOCUSED_VIDEO_PERIOD.as_nanos() as u64,
+                                    IDLE_MINIMIZED_VIDEO_PERIOD.as_nanos() as u64,
                                 );
                             } else {
                                 rt.set_capture_period_override_ns(
@@ -1030,7 +1017,7 @@ impl FrameWakeupThread {
                                 );
                             }
 
-                            rt.set_preview_hidden(is_hidden || !preview_enabled);
+                            rt.set_preview_hidden(is_minimized || !preview_enabled);
                             rt.tick_and_render(dt_sec, None);
                             video_gen_now = rt.video_frame_generation();
 
@@ -1072,29 +1059,17 @@ impl FrameWakeupThread {
                             }
 
                             output_active_last = any_output;
+                            any_output_now = any_output;
 
-                            // Hold 1 ms Windows timer resolution and HIGHEST thread priority ONLY
-                            // while actively recording/streaming/replay so background 240 FPS
-                            // recording never drops frames and idle ROBS never competes with games.
+                            // Hold 1 ms Windows timer resolution while actively recording/streaming/replay
+                            // so waitable timers stay accurate, while keeping thread priority NORMAL so
+                            // ROBS never preempts foreground 3D game render threads (e.g. Minecraft).
                             if any_output {
                                 if active_timer_res.is_none() {
                                     active_timer_res = Some(HighResTimerGuard::acquire());
                                 }
                             } else if active_timer_res.is_some() {
                                 active_timer_res = None;
-                            }
-                            #[cfg(target_os = "windows")]
-                            if any_output != elevated_priority {
-                                elevated_priority = any_output;
-                                unsafe {
-                                    let cur = win_timer::GetCurrentThread();
-                                    let prio = if elevated_priority {
-                                        win_timer::THREAD_PRIORITY_HIGHEST
-                                    } else {
-                                        win_timer::THREAD_PRIORITY_NORMAL
-                                    };
-                                    let _ = win_timer::SetThreadPriority(cur, prio);
-                                }
                             }
 
                             // Update OS taskbar & window icon immediately on recording/pause/live
@@ -1112,29 +1087,36 @@ impl FrameWakeupThread {
                         }
 
                         // Dirty-driven smart UI repaint cadence:
-                        // - Minimized or occluded behind a fullscreen game: 0 Hz (ZERO DWM
-                        //   swapchain presents while gaming; winit wakes immediately on restore).
+                        // - Minimized or completely occluded behind a fullscreen game on the same
+                        //   monitor: 0 Hz (ZERO DWM swapchain presents while gaming).
                         // - Preview disabled: 10 Hz (timers & audio meters only).
-                        // - Unfocused on a secondary monitor: 20 Hz whether idle or recording.
-                        // - Focused & visible with NEW captured pixels: full native canvas Hz
-                        //   (up to 300 Hz) so cursor/video motion is 100% 165/240 Hz smooth!
-                        // - Focused & visible on a static desktop: 15 Hz (~2% idle CPU!).
+                        // - Unfocused & visible (e.g. on 2nd monitor, idle OR recording): smooth
+                        //   60 Hz when new frames arrive (3x smoother than 20 Hz, zero laggy preview!)
+                        //   and 15 Hz when static so it never steals GPU/DWM from games.
+                        // - Focused & visible with NEW captured pixels: up to 120 Hz while recording
+                        //   (leaving maximum GPU headroom for games) or full native Hz when idle.
+                        // - Focused & visible on a static desktop: 15 Hz (~2% idle CPU).
                         let has_new_video = video_gen_now != last_painted_video_gen;
+                        let since_repaint = tick_now.saturating_duration_since(last_ui_repaint);
                         let should_repaint = if is_hidden {
                             false
                         } else if !preview_enabled_now {
-                            tick_now.saturating_duration_since(last_ui_repaint)
-                                >= UI_PREVIEW_DISABLED_REPAINT_INTERVAL
+                            since_repaint >= UI_PREVIEW_DISABLED_REPAINT_INTERVAL
                         } else if !is_focused {
-                            tick_now.saturating_duration_since(last_ui_repaint)
-                                >= UI_UNFOCUSED_REPAINT_INTERVAL
+                            if has_new_video {
+                                since_repaint >= UI_UNFOCUSED_PREVIEW_REPAINT_INTERVAL
+                            } else {
+                                since_repaint >= UI_STATIC_IDLE_REPAINT_INTERVAL
+                            }
                         } else if has_new_video {
-                            desired_fps_now <= 300.0
-                                || tick_now.saturating_duration_since(last_ui_repaint)
-                                    >= UI_MAX_PREVIEW_REPAINT_INTERVAL
+                            if any_output_now {
+                                since_repaint >= UI_RECORDING_FOCUSED_REPAINT_INTERVAL
+                            } else {
+                                desired_fps_now <= 300.0
+                                    || since_repaint >= UI_MAX_PREVIEW_REPAINT_INTERVAL
+                            }
                         } else {
-                            tick_now.saturating_duration_since(last_ui_repaint)
-                                >= UI_STATIC_IDLE_REPAINT_INTERVAL
+                            since_repaint >= UI_STATIC_IDLE_REPAINT_INTERVAL
                         };
                         if should_repaint {
                             last_ui_repaint = tick_now;
@@ -2111,7 +2093,7 @@ impl eframe::App for RobsApp {
             eng.recording || eng.streaming
         };
         let poll_interval = if output_busy {
-            Duration::from_secs(2)
+            Duration::from_secs(5)
         } else {
             Duration::from_millis(750)
         };

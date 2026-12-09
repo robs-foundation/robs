@@ -697,14 +697,14 @@ fn render_source_row(
                 let max_text_w = (label_rect.max.x - text_x - 4.0).max(8.0);
                 let mut job = LayoutJob::single_section(
                     row.name.clone(),
-                    TextFormat::simple(FontId::proportional(12.5), text_color),
+                    TextFormat::simple(FontId::proportional(13.0), text_color),
                 );
                 job.wrap = TextWrapping::truncate_at_width(max_text_w);
                 let galley = clip_painter.layout_job(job);
-                let pos = egui::pos2(text_x, label_rect.center().y - galley.size().y * 0.5);
-                if row.selected && row.visible {
-                    clip_painter.galley(egui::pos2(pos.x + 0.4, pos.y), galley.clone(), text_color);
-                }
+                let pos = egui::pos2(
+                    text_x.round(),
+                    (label_rect.center().y - galley.size().y * 0.5).round(),
+                );
                 clip_painter.galley(pos, galley, text_color);
             }
 

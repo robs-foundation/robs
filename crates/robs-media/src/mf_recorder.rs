@@ -1689,17 +1689,69 @@ mod imp {
         Ok(stream_index)
     }
 
+    /// Recycled pool of pre-allocated `IMFMediaBuffer`s (checked for sole COM ownership via
+    /// `AddRef`/`Release == 1`) so 240 FPS 3.1 MB NV12 frame writes perform ZERO per-frame
+    /// `VirtualAlloc`/`VirtualFree` syscalls, kernel page faults, or cross-core TLB shootdowns.
+    struct MfBufferPool {
+        buffers: Vec<(u32, IMFMediaBuffer)>,
+        max_len: usize,
+    }
+
+    impl MfBufferPool {
+        fn new(max_len: usize) -> Self {
+            Self {
+                buffers: Vec::with_capacity(max_len),
+                max_len,
+            }
+        }
+
+        #[inline]
+        fn is_sole_owner(buf: &IMFMediaBuffer) -> bool {
+            let raw = buf.as_raw();
+            if raw.is_null() {
+                return false;
+            }
+            // SAFETY: `buf` holds a live COM reference on this thread. Calling `AddRef`
+            // immediately followed by `Release` leaves the refcount unchanged and returns
+            // the remaining count; `1` guarantees neither MF nor any async MFT holds `buf`.
+            unsafe {
+                let vtbl = *(raw as *const *const windows::core::IUnknown_Vtbl);
+                ((*vtbl).AddRef)(raw);
+                let remaining = ((*vtbl).Release)(raw);
+                remaining == 1
+            }
+        }
+
+        fn acquire(&mut self, len: u32) -> Result<IMFMediaBuffer, String> {
+            for (cap, buf) in &self.buffers {
+                if *cap == len && Self::is_sole_owner(buf) {
+                    return Ok(buf.clone());
+                }
+            }
+            // SAFETY: `MFCreateMemoryBuffer` allocates a managed buffer of size `len`.
+            let buffer: IMFMediaBuffer = unsafe { MFCreateMemoryBuffer(len) }
+                .map_err(|e| format!("MFCreateMemoryBuffer({len}) failed: {e}"))?;
+            if self.buffers.len() < self.max_len {
+                self.buffers.push((len, buffer.clone()));
+            }
+            Ok(buffer)
+        }
+    }
+
     fn write_buffer_sample(
         writer: &IMFSinkWriter,
         stream_index: u32,
         data: &[u8],
         timestamp_hns: i64,
         duration_hns: i64,
+        pool: Option<&mut MfBufferPool>,
     ) -> Result<(), String> {
         let len = u32::try_from(data.len()).map_err(|_| "sample buffer exceeds u32".to_string())?;
-        // SAFETY: `MFCreateMemoryBuffer` allocates a managed buffer of size `len`.
-        let buffer: IMFMediaBuffer = unsafe { MFCreateMemoryBuffer(len) }
-            .map_err(|e| format!("MFCreateMemoryBuffer({len}) failed: {e}"))?;
+        let buffer: IMFMediaBuffer = match pool {
+            Some(p) => p.acquire(len)?,
+            None => unsafe { MFCreateMemoryBuffer(len) }
+                .map_err(|e| format!("MFCreateMemoryBuffer({len}) failed: {e}"))?,
+        };
 
         // SAFETY: Lock returns a valid writable pointer of at least `len` bytes
         // until `Unlock` is called.
@@ -1746,18 +1798,6 @@ mod imp {
         init_tx: Sender<Result<u32, String>>,
         shared: Arc<SharedState>,
     ) -> Result<(), String> {
-        {
-            #[link(name = "kernel32")]
-            unsafe extern "system" {
-                fn GetCurrentThread() -> *mut std::ffi::c_void;
-                fn SetThreadPriority(h_thread: *mut std::ffi::c_void, n_priority: i32) -> i32;
-            }
-            // Elevate encoder thread (`THREAD_PRIORITY_ABOVE_NORMAL = 1`) so heavy CPU/GPU
-            // games cannot starve NVENC sample submission at 240/360 FPS.
-            unsafe {
-                let _ = SetThreadPriority(GetCurrentThread(), 1);
-            }
-        }
         let _com = match ComGuard::init() {
             Ok(g) => g,
             Err(e) => {
@@ -1862,6 +1902,8 @@ mod imp {
             } = configured;
 
             let mut nv12_scratch = Vec::with_capacity((width * height * 3 / 2) as usize);
+            let mut video_buf_pool = MfBufferPool::new(16);
+            let mut audio_buf_pool = MfBufferPool::new(8);
             let mut last_video_ts: Option<i64> = None;
             let mut last_audio_ts: Option<i64> = None;
             let mut pending_video: Option<VideoFrameMsg> = None;
@@ -1873,6 +1915,7 @@ mod imp {
             let flush_video_frame = |frame: VideoFrameMsg,
                                      duration_override_hns: Option<i64>,
                                      nv12: &mut Vec<u8>,
+                                     buf_pool: &mut MfBufferPool,
                                      last_ts: &mut Option<i64>,
                                      write_err: &mut Option<String>| {
                 let sample_slice: &[u8] = match &frame.payload {
@@ -1909,6 +1952,7 @@ mod imp {
                     sample_slice,
                     ts,
                     dur,
+                    Some(buf_pool),
                 ) {
                     tracing::error!(error = %err, "failed to write video sample to MP4");
                     if write_err.is_none() {
@@ -1947,6 +1991,7 @@ mod imp {
             let handle_video = |frame: VideoFrameMsg,
                                 pending: &mut Option<VideoFrameMsg>,
                                 nv12: &mut Vec<u8>,
+                                buf_pool: &mut MfBufferPool,
                                 last_ts: &mut Option<i64>,
                                 write_err: &mut Option<String>| {
                 if let Some(prev) = pending.replace(frame) {
@@ -1959,11 +2004,12 @@ mod imp {
                         _ => prev.timestamp_hns,
                     };
                     let spanned_dur = (next_ts - prev_effective_ts).max(prev.duration_hns);
-                    flush_video_frame(prev, Some(spanned_dur), nv12, last_ts, write_err);
+                    flush_video_frame(prev, Some(spanned_dur), nv12, buf_pool, last_ts, write_err);
                 }
             };
 
             let handle_audio = |chunk: AudioChunkMsg,
+                                buf_pool: &mut MfBufferPool,
                                 last_ts: &mut Option<i64>,
                                 write_err: &mut Option<String>| {
                 let Some(a_idx) = audio_stream_index else {
@@ -1982,9 +2028,14 @@ mod imp {
                     std::slice::from_raw_parts(chunk.pcm_i16.as_ptr() as *const u8, byte_len)
                 };
 
-                if let Err(err) =
-                    write_buffer_sample(&writer, a_idx, pcm_bytes, ts, chunk.duration_hns)
-                {
+                if let Err(err) = write_buffer_sample(
+                    &writer,
+                    a_idx,
+                    pcm_bytes,
+                    ts,
+                    chunk.duration_hns,
+                    Some(buf_pool),
+                ) {
                     tracing::error!(error = %err, "failed to write audio sample to MP4");
                     if write_err.is_none() {
                         *write_err = Some(err);
@@ -2001,22 +2052,22 @@ mod imp {
                 if !video_closed && !audio_closed {
                     select! {
                         recv(video_rx) -> msg => match msg {
-                            Ok(frame) => handle_video(frame, &mut pending_video, &mut nv12_scratch, &mut last_video_ts, &mut write_error),
+                            Ok(frame) => handle_video(frame, &mut pending_video, &mut nv12_scratch, &mut video_buf_pool, &mut last_video_ts, &mut write_error),
                             Err(_) => video_closed = true,
                         },
                         recv(audio_rx) -> msg => match msg {
-                            Ok(chunk) => handle_audio(chunk, &mut last_audio_ts, &mut write_error),
+                            Ok(chunk) => handle_audio(chunk, &mut audio_buf_pool, &mut last_audio_ts, &mut write_error),
                             Err(_) => audio_closed = true,
                         },
                     }
                 } else if !video_closed {
                     match video_rx.recv() {
-                        Ok(frame) => handle_video(frame, &mut pending_video, &mut nv12_scratch, &mut last_video_ts, &mut write_error),
+                        Ok(frame) => handle_video(frame, &mut pending_video, &mut nv12_scratch, &mut video_buf_pool, &mut last_video_ts, &mut write_error),
                         Err(_) => video_closed = true,
                     }
                 } else {
                     match audio_rx.recv() {
-                        Ok(chunk) => handle_audio(chunk, &mut last_audio_ts, &mut write_error),
+                        Ok(chunk) => handle_audio(chunk, &mut audio_buf_pool, &mut last_audio_ts, &mut write_error),
                         Err(_) => audio_closed = true,
                     }
                 }
@@ -2028,6 +2079,7 @@ mod imp {
                         last_frame,
                         None,
                         &mut nv12_scratch,
+                        &mut video_buf_pool,
                         &mut last_video_ts,
                         &mut write_error,
                     );

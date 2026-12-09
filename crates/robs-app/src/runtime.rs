@@ -125,20 +125,18 @@ impl AsyncVideoCapture {
                         break;
                     }
 
-                    // Only apply inter-frame pacing sleep when throttled (e.g. 30/60 FPS target
-                    // on a 240 Hz display); at high FPS (>= 120 Hz, period <= ~8.3 ms), let
-                    // DXGI VSync / WGC FrameArrived drive exact hardware cadence without OS sleep jitter.
+                    // Pace capture cleanly across ALL target FPS (including 144/240 FPS) so an
+                    // uncapped 500-1000 FPS game window never wastes GB/s of GPU->CPU staging
+                    // copies only to overwrite unconsumed frames before the compositor reads them.
                     let period_ns = period_clone.load(Ordering::Relaxed).clamp(2_000_000, 250_000_000);
-                    if period_ns >= 10_000_000 {
-                        let min_gap = Duration::from_nanos((period_ns * 85) / 100);
-                        let elapsed = last_grab.elapsed();
-                        if elapsed < min_gap {
-                            let rem = (min_gap - elapsed).min(Duration::from_millis(8));
-                            if rem >= Duration::from_millis(2) {
-                                thread::sleep(rem);
-                                if stop_clone.load(Ordering::SeqCst) {
-                                    break;
-                                }
+                    let min_gap = Duration::from_nanos((period_ns * 80) / 100);
+                    let elapsed = last_grab.elapsed();
+                    if elapsed < min_gap {
+                        let rem = (min_gap - elapsed).min(Duration::from_millis(8));
+                        if rem >= Duration::from_millis(1) {
+                            thread::sleep(rem);
+                            if stop_clone.load(Ordering::SeqCst) {
+                                break;
                             }
                         }
                     }
@@ -987,10 +985,30 @@ impl StudioRuntime {
 
         let mut completed_nv12: Option<Vec<(u32, u32, Vec<u8>)>> = None;
         if capture_needed {
-            let should_render_gpu = needs_output_pipeline
-                || any_video_updated
-                || has_active_transition
-                || self.last_compositor_render.elapsed() >= Duration::from_millis(66);
+            let static_refresh_due = if mf_nv12_live {
+                self.last_compositor_render.elapsed() >= Duration::from_millis(50)
+            } else {
+                self.last_compositor_render.elapsed() >= Duration::from_millis(66)
+            };
+            // During hardware MF recording/replay, skip GPU compositing + NV12 compute +
+            // 3.1 MB PCIe readback on duplicate ticks where no new game frame arrived;
+            // `MfMp4Recorder`'s 1-frame lookahead spans the exact wall-clock gap with 0 GPU cost!
+            let should_render_gpu = if mf_nv12_live {
+                any_video_updated || has_active_transition || static_refresh_due
+            } else {
+                needs_output_pipeline
+                    || any_video_updated
+                    || has_active_transition
+                    || static_refresh_due
+            };
+            if mf_nv12_live {
+                if let Some(mf) = &self.mf_recorder {
+                    mf.drain_recycled_buffers(&mut self.mf_nv12_pool);
+                }
+                if let Some(rep) = &self.mf_replay {
+                    rep.drain_recycled_buffers(&mut self.mf_nv12_pool);
+                }
+            }
             if should_render_gpu {
                 self.last_compositor_render = Instant::now();
                 if mf_nv12_live {
@@ -1019,12 +1037,6 @@ impl StudioRuntime {
                             false
                         }
                     };
-                    if let Some(mf) = &self.mf_recorder {
-                        mf.drain_recycled_buffers(&mut self.mf_nv12_pool);
-                    }
-                    if let Some(rep) = &self.mf_replay {
-                        rep.drain_recycled_buffers(&mut self.mf_nv12_pool);
-                    }
                     if let Some(compositor) = &mut self.compositor {
                         let eng = self.engine.read();
                         match compositor.render_frame_and_poll_nv12_with_pool(
@@ -1046,6 +1058,16 @@ impl StudioRuntime {
                         compositor.render_frame(&eng, self.elapsed_sec, needs_output_pipeline)
                     {
                         warn!(error = %err, "GPU compositor render_frame failed");
+                    }
+                }
+            } else if mf_nv12_live {
+                // Zero-GPU-submit poll to harvest any already-in-flight async NV12 readbacks
+                // without issuing another render pass or compute dispatch on duplicate frames.
+                if let Some(compositor) = &mut self.compositor {
+                    let ready =
+                        compositor.poll_async_output_nv12_with_pool(false, &mut self.mf_nv12_pool);
+                    if !ready.is_empty() {
+                        completed_nv12 = Some(ready);
                     }
                 }
             }
@@ -1202,52 +1224,18 @@ impl StudioRuntime {
                     let fps = i128::from(self.mf_video_fps.max(1));
                     let elapsed_hns = (self.recording_timer.elapsed().as_nanos() / 100) as i128;
                     let wall_slot = ((elapsed_hns * fps) / 10_000_000).max(0) as u64;
-
                     const PIPELINE_SLACK: u64 = 2;
-                    let count = completed.len() as u64;
-                    let deficit = if count > 0 {
-                        let after_completed = self.mf_video_frame_idx.saturating_add(count);
-                        wall_slot
-                            .saturating_sub(PIPELINE_SLACK)
-                            .saturating_sub(after_completed)
-                    } else {
-                        0
-                    };
-                    let catchup_dups = if deficit <= 4 { deficit } else { 0 };
-                    let jump_to_wall = deficit > 4;
 
-                    let total_completed = completed.len();
+                    // Assign each unique rendered frame its exact monotonic wall-clock slot without
+                    // burst-duplicating 3.1 MB NV12 copies (`MfMp4Recorder`'s 1-frame lookahead
+                    // automatically spans any inter-frame gap in MP4 durations with zero GPU/CPU cost).
+                    let total_completed = completed.len() as u64;
+                    let base_wall = wall_slot
+                        .saturating_sub(PIPELINE_SLACK)
+                        .saturating_sub(total_completed.saturating_sub(1));
                     for (idx, (w, h, nv12)) in completed.into_iter().enumerate() {
-                        let is_last = idx + 1 == total_completed;
-                        if is_last && catchup_dups > 0 {
-                            for _ in 0..catchup_dups {
-                                let mut dup = self.mf_nv12_pool.pop().unwrap_or_default();
-                                if dup.len() == nv12.len() {
-                                    dup.copy_from_slice(&nv12);
-                                } else {
-                                    dup.clear();
-                                    dup.reserve(nv12.len());
-                                    dup.extend_from_slice(&nv12);
-                                }
-                                let slot = self.mf_video_frame_idx;
-                                let ts_hns = (i128::from(slot) * 10_000_000 / fps) as i64;
-                                let next_ts_hns =
-                                    (i128::from(slot + 1) * 10_000_000 / fps) as i64;
-                                let dur_hns = (next_ts_hns - ts_hns).max(1);
-                                if mf.try_push_video_nv12(dup, w, h, ts_hns, dur_hns) {
-                                    self.mf_video_frame_idx = slot.saturating_add(1);
-                                } else {
-                                    break;
-                                }
-                            }
-                        }
-
-                        let slot = if is_last && jump_to_wall {
-                            self.mf_video_frame_idx
-                                .max(wall_slot.saturating_sub(PIPELINE_SLACK))
-                        } else {
-                            self.mf_video_frame_idx
-                        };
+                        let target_slot = base_wall.saturating_add(idx as u64);
+                        let slot = self.mf_video_frame_idx.max(target_slot);
                         let ts_hns = (i128::from(slot) * 10_000_000 / fps) as i64;
                         let next_ts_hns = (i128::from(slot + 1) * 10_000_000 / fps) as i64;
                         let dur_hns = (next_ts_hns - ts_hns).max(1);

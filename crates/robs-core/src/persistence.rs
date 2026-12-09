@@ -40,6 +40,10 @@ mod snap_config_serde {
         snap_screen_edges: bool,
         snap_center: bool,
         snap_sources: bool,
+        show_grid: bool,
+        snap_grid: bool,
+        grid_divisions: u32,
+        angle_snap_deg: f32,
     }
 
     impl Default for SnapConfigRepr {
@@ -51,6 +55,10 @@ mod snap_config_serde {
                 snap_screen_edges: def.snap_screen_edges,
                 snap_center: def.snap_center,
                 snap_sources: def.snap_sources,
+                show_grid: def.show_grid,
+                snap_grid: def.snap_grid,
+                grid_divisions: def.grid_divisions,
+                angle_snap_deg: def.angle_snap_deg,
             }
         }
     }
@@ -62,6 +70,10 @@ mod snap_config_serde {
             snap_screen_edges: cfg.snap_screen_edges,
             snap_center: cfg.snap_center,
             snap_sources: cfg.snap_sources,
+            show_grid: cfg.show_grid,
+            snap_grid: cfg.snap_grid,
+            grid_divisions: cfg.grid_divisions,
+            angle_snap_deg: cfg.angle_snap_deg,
         };
         repr.serialize(serializer)
     }
@@ -74,6 +86,14 @@ mod snap_config_serde {
             snap_screen_edges: repr.snap_screen_edges,
             snap_center: repr.snap_center,
             snap_sources: repr.snap_sources,
+            show_grid: repr.show_grid,
+            snap_grid: repr.snap_grid,
+            grid_divisions: repr.grid_divisions.clamp(2, 32),
+            angle_snap_deg: if repr.angle_snap_deg.is_finite() {
+                repr.angle_snap_deg.clamp(0.0, 90.0)
+            } else {
+                15.0
+            },
         })
     }
 }

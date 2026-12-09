@@ -34,8 +34,9 @@ use glam::{Mat4, Vec2, Vec3};
 use robs_capture::{CaptureKind, CaptureTarget};
 use robs_core::{
     Aabb, AccessibilityConfig, AccessibilityPreset, BlendMethod, BlendMode, BoundsType,
-    DeinterlaceMode, HandleKind, OrderMove, ScaleType, SceneId, SceneItem, SceneItemId, SnapGuide,
-    SourceCaps, SourceId, SourceKind, StudioEngine, TBarReleaseOutcome, Transform2D, compute_snap,
+    DeinterlaceMode, HandleKind, OrderMove, ScaleType, SceneId, SceneItem, SceneItemId,
+    SnapConfig, SnapGuide, SourceCaps, SourceId, SourceKind, StudioEngine, TBarReleaseOutcome,
+    Transform2D, compute_resize_snap, compute_snap,
 };
 use robs_sources::SourceRegistry;
 
@@ -385,23 +386,54 @@ pub fn normalize_angle_deg(deg: f32) -> f32 {
     }
 }
 
-/// Applies OBS-compatible rotation snapping to `raw_deg`.
+/// Applies configurable angle-grid rotation snapping to `raw_deg`, returning
+/// `(snapped_deg, did_snap)`.
 ///
-/// - When `shift` is held, snaps unconditionally to the nearest `15°` increment.
-/// - Otherwise, when `snap_enabled` is `true`, snaps within `5°` of any `45°` multiple.
+/// - When `shift` is held, snaps unconditionally to the nearest `step_deg` increment (falling
+///   back to `15°` if `step_deg <= 0`).
+/// - Otherwise, when `snap_enabled` is `true` and `step_deg > 0`, magnetically snaps to any
+///   multiple of `step_deg` within `3.5°` (or `5.0°` for cardinal/diagonal `45°` multiples).
 #[must_use]
-pub fn snap_rotation_deg(raw_deg: f32, shift: bool, snap_enabled: bool) -> f32 {
+pub fn snap_rotation_deg_with_step(
+    raw_deg: f32,
+    step_deg: f32,
+    shift: bool,
+    snap_enabled: bool,
+) -> (f32, bool) {
     let norm = normalize_angle_deg(raw_deg);
+    let step = if step_deg.is_finite() && step_deg > 0.0 {
+        step_deg.clamp(1.0, 90.0)
+    } else {
+        0.0
+    };
     if shift {
-        return normalize_angle_deg((norm / 15.0).round() * 15.0);
+        let lock_step = if step > 0.0 { step } else { 15.0 };
+        return (normalize_angle_deg((norm / lock_step).round() * lock_step), true);
     }
-    if snap_enabled {
-        let nearest_45 = (norm / 45.0).round() * 45.0;
-        if (norm - nearest_45).abs() <= 5.0 {
-            return normalize_angle_deg(nearest_45);
+    if snap_enabled && step > 0.0 {
+        let nearest = (norm / step).round() * step;
+        let err = (norm - nearest).abs();
+        let is_major = (nearest % 45.0).abs() < 1e-3 || (45.0 - (nearest % 45.0)).abs() < 1e-3;
+        let tol = if is_major {
+            5.0_f32.min(step * 0.45)
+        } else {
+            3.5_f32.min(step * 0.35)
+        };
+        if err <= tol {
+            return (normalize_angle_deg(nearest), true);
         }
     }
-    norm
+    (norm, false)
+}
+
+/// Applies OBS-compatible rotation snapping to `raw_deg` using the default `15°` angle grid.
+///
+/// - When `shift` is held, snaps unconditionally to the nearest `15°` increment.
+/// - Otherwise, when `snap_enabled` is `true`, magnetically snaps to `15°` increments
+///   (with a wider `5°` detent on `45°` / `90°` multiples).
+#[must_use]
+pub fn snap_rotation_deg(raw_deg: f32, shift: bool, snap_enabled: bool) -> f32 {
+    snap_rotation_deg_with_step(raw_deg, 15.0, shift, snap_enabled).0
 }
 
 /// Unpacks an OBS `0xAABBGGRR` packed color integer into an [`egui::Color32`].
@@ -1079,6 +1111,7 @@ pub fn render_interactive_canvas(
             ui_state.preview.marquee_start = None;
             ui_state.preview.marquee_current = None;
             ui_state.preview.active_guides.clear();
+            ui_state.preview.active_rotation_overlay = None;
             clear_multi_move_snapshot(ui.ctx(), canvas_id);
         }
 
@@ -1124,13 +1157,17 @@ pub fn render_interactive_canvas(
     let acc_override = preview_accessibility_override(ui.ctx());
     let painter = ui.painter().with_clip_rect(viewport_rect);
     painter.rect_filled(viewport_rect, egui::CornerRadius::ZERO, pal.bg_preview);
-    let overlay_colors = {
+    let (overlay_colors, angle_snap_deg) = {
         let eng = runtime.engine.read();
         let active_acc = acc_override
             .as_ref()
             .unwrap_or(&eng.global.accessibility);
         let colors = resolve_preview_overlay_colors(active_acc);
         draw_canvas_surface(&painter, &eng, scene_id, &vp, tex_id);
+
+        if eng.global.ui.snap.show_grid {
+            draw_canvas_grid(&painter, &vp, eng.global.ui.snap.grid_divisions, &pal);
+        }
 
         if eng.global.ui.show_safe_areas {
             draw_safe_areas(&painter, &vp);
@@ -1148,10 +1185,22 @@ pub fn render_interactive_canvas(
                 &pal,
             );
         }
-        colors
+        (colors, eng.global.ui.snap.angle_snap_deg)
     };
 
     draw_snap_guides(&painter, &ui_state.preview.active_guides, &vp);
+    if let Some((center_canvas, angle_deg, snapped)) = ui_state.preview.active_rotation_overlay {
+        draw_rotation_angle_grid(
+            &painter,
+            center_canvas,
+            angle_deg,
+            snapped,
+            angle_snap_deg,
+            &vp,
+            overlay_colors.select,
+            &pal,
+        );
+    }
 
     if let (Some(start), Some(current)) = (
         ui_state.preview.marquee_start,
@@ -1414,11 +1463,14 @@ fn handle_canvas_interaction(
 
                         let mut eng = runtime.engine.write();
                         let snap_enabled = eng.global.ui.snap.enabled && !ctrl;
-                        let snapped_deg = snap_rotation_deg(
+                        let step_deg = eng.global.ui.snap.angle_snap_deg;
+                        let (snapped_deg, did_snap) = snap_rotation_deg_with_step(
                             drag.initial_transform.rot_deg + delta_deg,
+                            step_deg,
                             shift,
                             snap_enabled,
                         );
+                        preview.active_rotation_overlay = Some((center, snapped_deg, did_snap));
 
                         let mut updated = drag.initial_transform.clone();
                         updated.rot_deg = snapped_deg;
@@ -1433,25 +1485,50 @@ fn handle_canvas_interaction(
                         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                     }
                     Some(handle) => {
-                        preview.active_guides.clear();
-                        let updated = if alt {
-                            apply_handle_crop(
+                        preview.active_rotation_overlay = None;
+                        let mut eng = runtime.engine.write();
+                        let other_aabbs: Vec<Aabb> = eng
+                            .get_scene(scene_id)
+                            .map(|s| {
+                                s.items
+                                    .iter()
+                                    .filter(|it| it.visible && it.id != drag.item_id)
+                                    .map(|it| {
+                                        let sz = resolve_item_source_size(&eng, it, canvas_size);
+                                        it.transform.compute(sz).aabb
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let mut snap_cfg = eng.global.ui.snap.clone();
+                        if ctrl {
+                            snap_cfg.enabled = false;
+                        }
+
+                        let (updated, guides) = if alt {
+                            apply_handle_crop_snapped(
                                 &drag.initial_transform,
                                 drag.source_size,
                                 handle,
                                 drag.start_pointer_canvas,
                                 cur_canvas,
+                                canvas_size,
+                                &other_aabbs,
+                                &snap_cfg,
                             )
                         } else {
-                            apply_handle_resize(
+                            apply_handle_resize_snapped(
                                 &drag.initial_transform,
                                 drag.source_size,
                                 handle,
                                 cur_canvas,
                                 shift,
+                                canvas_size,
+                                &other_aabbs,
+                                &snap_cfg,
                             )
                         };
-                        let mut eng = runtime.engine.write();
+                        preview.active_guides = guides;
                         if let Some(scene) = eng.get_scene_mut(scene_id) {
                             if let Some(item) = scene.get_item_mut(drag.item_id) {
                                 item.transform = updated;
@@ -1501,6 +1578,7 @@ fn handle_canvas_interaction(
         preview.marquee_start = None;
         preview.marquee_current = None;
         preview.active_guides.clear();
+        preview.active_rotation_overlay = None;
         clear_multi_move_snapshot(ui.ctx(), canvas_id);
     }
 
@@ -2090,6 +2168,79 @@ fn render_canvas_context_menu(
         runtime.engine.write().global.ui.preview_locked = preview_locked;
     }
 
+    ui.menu_button("Grid & Snapping", |ui| {
+        let mut snap = runtime.engine.read().global.ui.snap.clone();
+        let mut changed = false;
+        changed |= ui.checkbox(&mut snap.enabled, "Enable Snapping").changed();
+        ui.separator();
+        if ui.checkbox(&mut snap.show_grid, "Show Alignment Grid").changed() {
+            if snap.show_grid {
+                snap.snap_grid = true;
+            }
+            changed = true;
+        }
+        changed |= ui.checkbox(&mut snap.snap_grid, "Snap to Grid").changed();
+        changed |= ui
+            .checkbox(&mut snap.snap_screen_edges, "Snap to Canvas Edges")
+            .changed();
+        changed |= ui
+            .checkbox(&mut snap.snap_center, "Snap to Canvas Middle")
+            .changed();
+        changed |= ui
+            .checkbox(&mut snap.snap_sources, "Snap to Other Sources")
+            .changed();
+        ui.separator();
+        ui.menu_button(
+            format!("Grid Divisions ({0}x{0})", snap.grid_divisions.clamp(2, 32)),
+            |ui| {
+                for &(divs, label) in &[
+                    (2, "2x2 (Halves)"),
+                    (3, "3x3 (Thirds)"),
+                    (4, "4x4 (Quarters)"),
+                    (6, "6x6"),
+                    (8, "8x8"),
+                    (12, "12x12"),
+                    (16, "16x16"),
+                ] {
+                    if ui.selectable_label(snap.grid_divisions == divs, label).clicked() {
+                        snap.grid_divisions = divs;
+                        snap.show_grid = true;
+                        snap.snap_grid = true;
+                        changed = true;
+                        ui.close();
+                    }
+                }
+            },
+        );
+        let angle_lbl = if snap.angle_snap_deg <= 0.0 {
+            "Angle Snap (Off)".to_owned()
+        } else {
+            format!("Angle Snap ({:.0} deg)", snap.angle_snap_deg)
+        };
+        ui.menu_button(angle_lbl, |ui| {
+            for &(deg, label) in &[
+                (0.0_f32, "Off"),
+                (5.0, "5 deg"),
+                (15.0, "15 deg (Default)"),
+                (30.0, "30 deg"),
+                (45.0, "45 deg"),
+                (90.0, "90 deg"),
+            ] {
+                if ui
+                    .selectable_label((snap.angle_snap_deg - deg).abs() < 0.1, label)
+                    .clicked()
+                {
+                    snap.angle_snap_deg = deg;
+                    changed = true;
+                    ui.close();
+                }
+            }
+        });
+        if changed {
+            runtime.engine.write().global.ui.snap = snap;
+        }
+    });
+
     ui.menu_button("Preview Scaling", |ui| {
         if ui
             .selectable_label(
@@ -2344,6 +2495,59 @@ fn render_mini_zoom_bar(
                             );
                         });
                 });
+
+                ui.add_space(6.0);
+
+                // Quick Alignment Grid & Angle Snap controls right in the preview strip.
+                let (show_grid, snap_enabled, grid_divs, angle_deg) = {
+                    let eng = runtime.engine.read();
+                    let s = &eng.global.ui.snap;
+                    (s.show_grid, s.enabled, s.grid_divisions.clamp(2, 32), s.angle_snap_deg)
+                };
+                let grid_btn_text = if show_grid {
+                    format!("Grid {grid_divs}x{grid_divs}")
+                } else {
+                    "Grid".to_owned()
+                };
+                let grid_btn = egui::Button::new(
+                    egui::RichText::new(grid_btn_text)
+                        .size(11.0)
+                        .color(if show_grid { pal.text_on_primary } else { pal.text_muted }),
+                )
+                .fill(if show_grid { pal.primary } else { pal.bg_window })
+                .stroke(egui::Stroke::NONE);
+                if ui
+                    .add(grid_btn)
+                    .on_hover_text("Toggle canvas alignment grid & grid snapping")
+                    .clicked()
+                {
+                    let mut eng = runtime.engine.write();
+                    let next = !eng.global.ui.snap.show_grid;
+                    eng.global.ui.snap.show_grid = next;
+                    eng.global.ui.snap.snap_grid = next;
+                }
+
+                let snap_label = if !snap_enabled {
+                    "Snap: Off".to_owned()
+                } else if angle_deg > 0.0 {
+                    format!("Snap: {:.0} deg", angle_deg)
+                } else {
+                    "Snap: On".to_owned()
+                };
+                let snap_btn = egui::Button::new(
+                    egui::RichText::new(snap_label)
+                        .size(11.0)
+                        .color(if snap_enabled { pal.primary_lighter } else { pal.text_muted }),
+                )
+                .fill(pal.bg_window)
+                .stroke(egui::Stroke::NONE);
+                let snap_resp = ui
+                    .add(snap_btn)
+                    .on_hover_text("Click to toggle snapping (Ctrl disables while dragging, Shift locks angle grid)");
+                if snap_resp.clicked() {
+                    let mut eng = runtime.engine.write();
+                    eng.global.ui.snap.enabled = !eng.global.ui.snap.enabled;
+                }
             });
         });
 }
@@ -2442,7 +2646,10 @@ fn context_bar_button(
             cursor_x += icon_side + icon_gap;
         }
 
-        let text_pos = egui::pos2(cursor_x, center_y - galley.size().y * 0.5);
+        let text_pos = egui::pos2(
+            cursor_x.round(),
+            (center_y - galley.size().y * 0.5).round(),
+        );
         ui.painter().galley(text_pos, galley, fg_color);
     }
 
@@ -3526,11 +3733,166 @@ fn draw_spacing_helpers(
             egui::StrokeKind::Inside,
         );
         painter.galley(
-            bg_rect.center() - galley.size() * 0.5,
+            egui::pos2(
+                (bg_rect.center().x - galley.size().x * 0.5).round(),
+                (bg_rect.center().y - galley.size().y * 0.5).round(),
+            ),
             galley,
             palette.text,
         );
     }
+}
+
+/// Draws the configurable alignment grid over the preview canvas with subtle division lines
+/// and a slightly brighter horizontal + vertical center crosshair.
+fn draw_canvas_grid(
+    painter: &egui::Painter,
+    vp: &CanvasViewport,
+    divisions: u32,
+    palette: &ThemePalette,
+) {
+    let divs = divisions.clamp(2, 32);
+    let r = vp.canvas_rect;
+    let minor_color = egui::Color32::from_rgba_unmultiplied(
+        palette.text.r(),
+        palette.text.g(),
+        palette.text.b(),
+        42,
+    );
+    let center_color = egui::Color32::from_rgba_unmultiplied(
+        SNAP_CYAN.r(),
+        SNAP_CYAN.g(),
+        SNAP_CYAN.b(),
+        90,
+    );
+    let minor_stroke = egui::Stroke::new(1.0, minor_color);
+    let center_stroke = egui::Stroke::new(1.0, center_color);
+
+    for i in 1..divs {
+        let t = i as f32 / divs as f32;
+        let is_center = divs % 2 == 0 && i == divs / 2;
+        let stroke = if is_center { center_stroke } else { minor_stroke };
+
+        let sx = (r.min.x + r.width() * t).round() + 0.5;
+        painter.line_segment([egui::pos2(sx, r.min.y), egui::pos2(sx, r.max.y)], stroke);
+
+        let sy = (r.min.y + r.height() * t).round() + 0.5;
+        painter.line_segment([egui::pos2(r.min.x, sy), egui::pos2(r.max.x, sy)], stroke);
+    }
+
+    // Always draw crisp center crosshair even for odd division counts (e.g. 3x3 rule of thirds).
+    if divs % 2 == 1 {
+        let cx = r.center().x.round() + 0.5;
+        let cy = r.center().y.round() + 0.5;
+        draw_dashed_line(
+            painter,
+            egui::pos2(cx, r.min.y),
+            egui::pos2(cx, r.max.y),
+            5.0,
+            5.0,
+            center_stroke,
+        );
+        draw_dashed_line(
+            painter,
+            egui::pos2(r.min.x, cy),
+            egui::pos2(r.max.x, cy),
+            5.0,
+            5.0,
+            center_stroke,
+        );
+    }
+}
+
+/// Draws a crisp radial angle-grid protractor and live degree pill badge while rotating a source.
+#[allow(clippy::too_many_arguments)]
+fn draw_rotation_angle_grid(
+    painter: &egui::Painter,
+    center_canvas: Vec2,
+    angle_deg: f32,
+    snapped: bool,
+    step_deg: f32,
+    vp: &CanvasViewport,
+    accent_color: egui::Color32,
+    palette: &ThemePalette,
+) {
+    let center = vp.canvas_to_screen(center_canvas);
+    let radius = (vp.canvas_rect.width().min(vp.canvas_rect.height()) * 0.14).clamp(48.0, 110.0);
+    let ring_color = egui::Color32::from_rgba_unmultiplied(
+        palette.text.r(),
+        palette.text.g(),
+        palette.text.b(),
+        72,
+    );
+    painter.circle_stroke(center, radius, egui::Stroke::new(1.0, ring_color));
+
+    let tick_step = if step_deg.is_finite() && step_deg > 0.0 {
+        step_deg.clamp(5.0, 90.0)
+    } else {
+        15.0
+    };
+    let mut deg = 0.0_f32;
+    while deg < 360.0 - 0.1 {
+        let is_cardinal = (deg % 90.0).abs() < 0.1;
+        let is_diag = !is_cardinal && (deg % 45.0).abs() < 0.1;
+        let rad = (deg - 90.0).to_radians();
+        let dir = egui::vec2(rad.cos(), rad.sin());
+        let inner = if is_cardinal {
+            radius - 10.0
+        } else if is_diag {
+            radius - 7.0
+        } else {
+            radius - 4.0
+        };
+        let tick_color = if is_cardinal {
+            egui::Color32::from_rgba_unmultiplied(SNAP_CYAN.r(), SNAP_CYAN.g(), SNAP_CYAN.b(), 150)
+        } else {
+            ring_color
+        };
+        painter.line_segment(
+            [center + dir * inner, center + dir * (radius + 2.0)],
+            egui::Stroke::new(if is_cardinal { 1.5 } else { 1.0 }, tick_color),
+        );
+        deg += tick_step;
+    }
+
+    // Active rotation angle ray (0 deg points straight up to match the OBS rotation handle).
+    let active_rad = (angle_deg - 90.0).to_radians();
+    let active_dir = egui::vec2(active_rad.cos(), active_rad.sin());
+    let ray_color = if snapped { SNAP_CYAN } else { accent_color };
+    painter.line_segment(
+        [center, center + active_dir * (radius + 10.0)],
+        egui::Stroke::new(2.0, ray_color),
+    );
+    painter.circle_filled(center, 3.0, ray_color);
+
+    // Floating crisp degree readout pill above the protractor ring.
+    let badge_text = if (angle_deg - angle_deg.round()).abs() < 0.05 {
+        format!("{:.0} deg", angle_deg.round())
+    } else {
+        format!("{angle_deg:.1} deg")
+    };
+    let galley = painter.layout_no_wrap(
+        badge_text,
+        egui::FontId::proportional(11.0),
+        if snapped { SNAP_CYAN } else { palette.text },
+    );
+    let pill_center = egui::pos2(center.x, (center.y - radius - 18.0).max(vp.canvas_rect.min.y + 14.0));
+    let pill_rect = egui::Rect::from_center_size(pill_center, galley.size() + egui::vec2(10.0, 5.0));
+    painter.rect_filled(pill_rect, egui::CornerRadius::same(4), palette.bg_window);
+    painter.rect_stroke(
+        pill_rect,
+        egui::CornerRadius::same(4),
+        egui::Stroke::new(1.0, ray_color),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(
+        egui::pos2(
+            (pill_rect.center().x - galley.size().x * 0.5).round(),
+            (pill_rect.center().y - galley.size().y * 0.5).round(),
+        ),
+        galley,
+        if snapped { SNAP_CYAN } else { palette.text },
+    );
 }
 
 /// Draws active cyan snap guides across the canvas.
@@ -3778,6 +4140,174 @@ pub fn apply_handle_resize(
     let anchor_after = map_box_unit(after.box_matrix, anchor_u, anchor_v);
     out.pos += anchor_canvas - anchor_after;
     out
+}
+
+/// Evaluates an interactive handle resize with snapping against canvas edges, canvas middle,
+/// optional alignment grid divisions, and other scene items' edges & centers.
+///
+/// Returns `(updated_transform, active_snap_guides)`.
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn apply_handle_resize_snapped(
+    initial: &Transform2D,
+    source_size: Vec2,
+    handle: HandleKind,
+    cur_canvas: Vec2,
+    unlock_aspect: bool,
+    canvas_size: Vec2,
+    other_aabbs: &[Aabb],
+    snap_cfg: &SnapConfig,
+) -> (Transform2D, Vec<SnapGuide>) {
+    let tentative = apply_handle_resize(initial, source_size, handle, cur_canvas, unlock_aspect);
+    if handle == HandleKind::Rotate
+        || !snap_cfg.enabled
+        || snap_cfg.distance_px <= 0.0
+        || !snap_cfg.distance_px.is_finite()
+    {
+        return (tentative, Vec::new());
+    }
+
+    let init_comp = initial.compute(source_size);
+    let tent_comp = tentative.compute(source_size);
+    let (anchor_u, anchor_v, sign_x, sign_y) = handle_anchor_and_signs(handle);
+    let drag_u = if sign_x > 0.0 {
+        1.0
+    } else if sign_x < 0.0 {
+        0.0
+    } else {
+        0.5
+    };
+    let drag_v = if sign_y > 0.0 {
+        1.0
+    } else if sign_y < 0.0 {
+        0.0
+    } else {
+        0.5
+    };
+
+    let anchor_canvas = map_box_unit(init_comp.box_matrix, anchor_u, anchor_v);
+    let box_origin = map_box_unit(init_comp.box_matrix, 0.0, 0.0);
+    let vec_x = map_box_unit(init_comp.box_matrix, 1.0, 0.0) - box_origin;
+    let vec_y = map_box_unit(init_comp.box_matrix, 0.0, 1.0) - box_origin;
+    let moved_pt = map_box_unit(tent_comp.box_matrix, drag_u, drag_v);
+
+    let moves_x = (sign_x != 0.0 && vec_x.x.abs() > 1e-3) || (sign_y != 0.0 && vec_y.x.abs() > 1e-3);
+    let moves_y = (sign_x != 0.0 && vec_x.y.abs() > 1e-3) || (sign_y != 0.0 && vec_y.y.abs() > 1e-3);
+
+    let snap = compute_resize_snap(
+        moves_x.then_some(moved_pt.x),
+        moves_y.then_some(moved_pt.y),
+        canvas_size,
+        other_aabbs,
+        snap_cfg,
+    );
+    if snap.guides.is_empty() {
+        return (tentative, Vec::new());
+    }
+
+    let is_corner = sign_x != 0.0 && sign_y != 0.0;
+    if !is_corner || unlock_aspect {
+        let snapped_pt = moved_pt + snap.delta;
+        let final_tf = apply_handle_resize(initial, source_size, handle, snapped_pt, unlock_aspect);
+        return (final_tf, snap.guides);
+    }
+
+    // Aspect-locked corner resize: solve the exact uniform scale ratio along the box diagonal
+    // so the winning axis snaps flush without distorting aspect ratio.
+    let init_handle = map_box_unit(init_comp.box_matrix, drag_u, drag_v);
+    let diag = init_handle - anchor_canvas;
+    let has_x = snap
+        .guides
+        .iter()
+        .any(|g| matches!(g, SnapGuide::Vertical(_)));
+    let has_y = snap
+        .guides
+        .iter()
+        .any(|g| matches!(g, SnapGuide::Horizontal(_)));
+
+    let use_x = match (has_x && diag.x.abs() > 1e-3, has_y && diag.y.abs() > 1e-3) {
+        (true, true) => snap.delta.x.abs() <= snap.delta.y.abs(),
+        (true, false) => true,
+        (false, true) => false,
+        (false, false) => return (tentative, Vec::new()),
+    };
+
+    let target_u = if use_x {
+        ((moved_pt.x + snap.delta.x) - anchor_canvas.x) / diag.x
+    } else {
+        ((moved_pt.y + snap.delta.y) - anchor_canvas.y) / diag.y
+    };
+    if !target_u.is_finite() || target_u <= 1e-4 {
+        return (tentative, Vec::new());
+    }
+
+    let snapped_pt = anchor_canvas + diag * target_u;
+    let final_tf = apply_handle_resize(initial, source_size, handle, snapped_pt, false);
+    let final_moved = map_box_unit(final_tf.compute(source_size).box_matrix, drag_u, drag_v);
+    let mut verify_cfg = snap_cfg.clone();
+    verify_cfg.distance_px = 1.5;
+    let verified = compute_resize_snap(
+        moves_x.then_some(final_moved.x),
+        moves_y.then_some(final_moved.y),
+        canvas_size,
+        other_aabbs,
+        &verify_cfg,
+    );
+    (final_tf, verified.guides)
+}
+
+/// Evaluates an interactive `Alt`-drag edge crop with snapping against canvas edges, middle,
+/// optional grid divisions, and other scene items.
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn apply_handle_crop_snapped(
+    initial: &Transform2D,
+    source_size: Vec2,
+    handle: HandleKind,
+    start_canvas: Vec2,
+    cur_canvas: Vec2,
+    canvas_size: Vec2,
+    other_aabbs: &[Aabb],
+    snap_cfg: &SnapConfig,
+) -> (Transform2D, Vec<SnapGuide>) {
+    let tentative = apply_handle_crop(initial, source_size, handle, start_canvas, cur_canvas);
+    if handle == HandleKind::Rotate
+        || !snap_cfg.enabled
+        || snap_cfg.distance_px <= 0.0
+        || !snap_cfg.distance_px.is_finite()
+    {
+        return (tentative, Vec::new());
+    }
+
+    let (_, _, sign_x, sign_y) = handle_anchor_and_signs(handle);
+    let tent_aabb = tentative.compute(source_size).aabb;
+    let edge_x = if sign_x < 0.0 {
+        Some(tent_aabb.min.x)
+    } else if sign_x > 0.0 {
+        Some(tent_aabb.max.x)
+    } else {
+        None
+    };
+    let edge_y = if sign_y < 0.0 {
+        Some(tent_aabb.min.y)
+    } else if sign_y > 0.0 {
+        Some(tent_aabb.max.y)
+    } else {
+        None
+    };
+
+    let snap = compute_resize_snap(edge_x, edge_y, canvas_size, other_aabbs, snap_cfg);
+    if snap.guides.is_empty() {
+        return (tentative, Vec::new());
+    }
+    let final_tf = apply_handle_crop(
+        initial,
+        source_size,
+        handle,
+        start_canvas,
+        cur_canvas + snap.delta,
+    );
+    (final_tf, snap.guides)
 }
 
 /// Evaluates an interactive `Alt`-drag edge crop on `handle` from `start_canvas` to
@@ -4042,6 +4572,78 @@ mod tests {
         let comp = cropped.compute(src_size);
         assert!((comp.aabb.min.x - 160.0).abs() < 1e-2);
         assert!((comp.aabb.max.x - 1100.0).abs() < 1e-2);
+    }
+
+    #[test]
+    fn handle_resize_snaps_to_canvas_edges_middle_grid_and_sources() {
+        let canvas = Vec2::new(1920.0, 1080.0);
+        let src_size = Vec2::new(640.0, 360.0);
+        let initial = Transform2D {
+            pos: Vec2::new(0.0, 0.0),
+            ..Transform2D::default()
+        };
+        let cfg = SnapConfig {
+            snap_grid: true,
+            grid_divisions: 4, // X: 480, 960, 1440; Y: 270, 540, 810
+            ..SnapConfig::default()
+        };
+
+        // 1. Edge resize snaps right edge near canvas middle (955 -> 960).
+        let (tf_mid, guides_mid) = apply_handle_resize_snapped(
+            &initial,
+            src_size,
+            HandleKind::CenterRight,
+            Vec2::new(955.0, 180.0),
+            false,
+            canvas,
+            &[],
+            &cfg,
+        );
+        assert!((tf_mid.compute(src_size).aabb.max.x - 960.0).abs() < 1e-2);
+        assert_eq!(guides_mid, vec![SnapGuide::Vertical(960.0)]);
+
+        // 2. Aspect-locked 16:9 corner resize snaps to full 1920x1080 canvas corner & lights both guides.
+        let (tf_full, guides_full) = apply_handle_resize_snapped(
+            &initial,
+            src_size,
+            HandleKind::BottomRight,
+            Vec2::new(1914.0, 1076.0),
+            false,
+            canvas,
+            &[],
+            &cfg,
+        );
+        let full_aabb = tf_full.compute(src_size).aabb;
+        assert!((full_aabb.max.x - 1920.0).abs() < 1e-2);
+        assert!((full_aabb.max.y - 1080.0).abs() < 1e-2);
+        assert_eq!(
+            guides_full,
+            vec![SnapGuide::Vertical(1920.0), SnapGuide::Horizontal(1080.0)]
+        );
+
+        // 3. Shift-unlocked corner resize snaps independently to grid (1440, 810).
+        let (tf_grid, guides_grid) = apply_handle_resize_snapped(
+            &initial,
+            src_size,
+            HandleKind::BottomRight,
+            Vec2::new(1445.0, 804.0),
+            true,
+            canvas,
+            &[],
+            &cfg,
+        );
+        let grid_aabb = tf_grid.compute(src_size).aabb;
+        assert!((grid_aabb.max.x - 1440.0).abs() < 1e-2);
+        assert!((grid_aabb.max.y - 810.0).abs() < 1e-2);
+        assert_eq!(
+            guides_grid,
+            vec![SnapGuide::Vertical(1440.0), SnapGuide::Horizontal(810.0)]
+        );
+
+        // 4. Configurable 15-degree angle grid snaps 14 -> 15 and 29 -> 30.
+        assert_eq!(snap_rotation_deg_with_step(14.0, 15.0, false, true), (15.0, true));
+        assert_eq!(snap_rotation_deg_with_step(29.0, 15.0, false, true), (30.0, true));
+        assert_eq!(snap_rotation_deg_with_step(22.0, 15.0, false, true), (22.0, false));
     }
 
     #[test]

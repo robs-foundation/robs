@@ -256,7 +256,7 @@ pub fn build_capture_schema_with_settings(
                     .build(),
             )
         }
-        "window_capture" | "xcomposite_input" => {
+        "window_capture" | "xcomposite_input" | "pipewire-window-capture-source" => {
             let saved_window = non_empty_setting(settings, "window")
                 .or_else(|| non_empty_setting(settings, "target_id"));
             let window_options = build_target_options(
@@ -286,7 +286,11 @@ pub fn build_capture_schema_with_settings(
                     .build(),
             )
         }
-        "display_capture" | "monitor_capture" | "xshm_input" | "screen_capture" => {
+        "display_capture"
+        | "monitor_capture"
+        | "xshm_input"
+        | "screen_capture"
+        | "pipewire-desktop-capture-source" => {
             let saved_monitor = non_empty_setting(settings, "monitor_id")
                 .or_else(|| non_empty_setting(settings, "target_id"));
             let methods = vec![
@@ -598,7 +602,7 @@ pub fn default_settings_for_source_type(type_id: &str) -> Option<Settings> {
             s.set_default_bool("capture_audio", false);
             Some(s)
         }
-        "window_capture" | "xcomposite_input" => {
+        "window_capture" | "xcomposite_input" | "pipewire-window-capture-source" => {
             s.set_default_str("window", "");
             s.set_default_i64("method", 0);
             s.set_default_i64("priority", 0);
@@ -607,7 +611,11 @@ pub fn default_settings_for_source_type(type_id: &str) -> Option<Settings> {
             s.set_default_bool("force_sdr", false);
             Some(s)
         }
-        "display_capture" | "monitor_capture" | "xshm_input" | "screen_capture" => {
+        "display_capture"
+        | "monitor_capture"
+        | "xshm_input"
+        | "screen_capture"
+        | "pipewire-desktop-capture-source" => {
             s.set_default_i64("method", 0);
             s.set_default_str("monitor_id", "display:0");
             s.set_default_bool("cursor", true);
@@ -708,10 +716,16 @@ pub fn schema_for_source_type(
 #[must_use]
 pub fn capture_kind_for_source(type_id: &str) -> Option<CaptureKind> {
     match type_id {
-        "display_capture" | "monitor_capture" | "xshm_input" | "screen_capture" => {
+        "display_capture"
+        | "monitor_capture"
+        | "xshm_input"
+        | "screen_capture"
+        | "pipewire-desktop-capture-source" => {
             Some(CaptureKind::Display)
         }
-        "window_capture" | "xcomposite_input" | "game_capture" => Some(CaptureKind::Window),
+        "window_capture" | "xcomposite_input" | "pipewire-window-capture-source" | "game_capture" => {
+            Some(CaptureKind::Window)
+        }
         "camera_capture"
         | "dshow_input"
         | "v4l2_input"
@@ -748,7 +762,7 @@ fn normalize_legacy_capture_settings(type_id: &str, settings: &mut Settings) {
                 settings.set_default_bool("capture_cursor", settings.get_bool("cursor"));
             }
         }
-        "window_capture" | "xcomposite_input" => {
+        "window_capture" | "xcomposite_input" | "pipewire-window-capture-source" => {
             if (!settings.has_user_value("window") || settings.get_str("window").is_empty())
                 && let Some(legacy) = non_empty_setting(settings, "target_id")
             {
@@ -758,7 +772,11 @@ fn normalize_legacy_capture_settings(type_id: &str, settings: &mut Settings) {
                 settings.set_default_bool("cursor", settings.get_bool("capture_cursor"));
             }
         }
-        "display_capture" | "monitor_capture" | "xshm_input" | "screen_capture" => {
+        "display_capture"
+        | "monitor_capture"
+        | "xshm_input"
+        | "screen_capture"
+        | "pipewire-desktop-capture-source" => {
             if (!settings.has_user_value("monitor_id")
                 || settings.get_str("monitor_id").is_empty())
                 && let Some(legacy) = non_empty_setting(settings, "target_id")
@@ -805,7 +823,7 @@ fn sync_compat_capture_settings(type_id: &str, settings: &mut Settings) {
                 settings.set_bool("cursor", settings.get_bool("capture_cursor"));
             }
         }
-        "window_capture" | "xcomposite_input" => {
+        "window_capture" | "xcomposite_input" | "pipewire-window-capture-source" => {
             if let Some(win) = non_empty_setting(settings, "window") {
                 settings.set_str("target_id", win);
             }
@@ -813,7 +831,11 @@ fn sync_compat_capture_settings(type_id: &str, settings: &mut Settings) {
                 settings.set_bool("capture_cursor", settings.get_bool("cursor"));
             }
         }
-        "display_capture" | "monitor_capture" | "xshm_input" | "screen_capture" => {
+        "display_capture"
+        | "monitor_capture"
+        | "xshm_input"
+        | "screen_capture"
+        | "pipewire-desktop-capture-source" => {
             if let Some(mon) = non_empty_setting(settings, "monitor_id") {
                 settings.set_str("target_id", mon);
             }

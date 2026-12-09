@@ -1455,7 +1455,11 @@ impl StudioRuntime {
         {
             Some(rt) => (rt.caps(), rt.default_settings(), true, None),
             None => match type_id {
-                "display_capture" | "monitor_capture" | "xshm_input" | "screen_capture" => {
+                "display_capture"
+                | "monitor_capture"
+                | "xshm_input"
+                | "screen_capture"
+                | "pipewire-desktop-capture-source" => {
                     let mut s = Settings::new();
                     s.set_default_i64("method", 0);
                     s.set_default_bool("cursor", true);
@@ -1467,7 +1471,7 @@ impl StudioRuntime {
                     }
                     (SourceCaps::VIDEO | SourceCaps::ASYNC, s, false, None)
                 }
-                "window_capture" | "xcomposite_input" => {
+                "window_capture" | "xcomposite_input" | "pipewire-window-capture-source" => {
                     let mut s = Settings::new();
                     s.set_default_i64("method", 0);
                     s.set_default_bool("cursor", true);
@@ -4343,7 +4347,11 @@ impl StudioRuntime {
         self.audio_captures.remove(&id);
 
         match type_id.as_str() {
-            "display_capture" | "monitor_capture" | "xshm_input" | "screen_capture" => {
+            "display_capture"
+            | "monitor_capture"
+            | "xshm_input"
+            | "screen_capture"
+            | "pipewire-desktop-capture-source" => {
                 self.video_capture_attempted.insert(id);
                 let raw_id = resolve_setting_str(&settings, "monitor_id", "target_id");
                 let target_id = if !raw_id.is_empty() {
@@ -4374,7 +4382,7 @@ impl StudioRuntime {
                     }
                 }
             }
-            "window_capture" | "xcomposite_input" => {
+            "window_capture" | "xcomposite_input" | "pipewire-window-capture-source" => {
                 self.video_capture_attempted.insert(id);
                 let raw_id = resolve_setting_str(&settings, "window", "target_id");
                 let target_id = if !raw_id.is_empty() {
@@ -5312,8 +5320,10 @@ fn is_video_capture_type(type_id: &str) -> bool {
             | "monitor_capture"
             | "xshm_input"
             | "screen_capture"
+            | "pipewire-desktop-capture-source"
             | "window_capture"
             | "xcomposite_input"
+            | "pipewire-window-capture-source"
             | "game_capture"
             | "camera_capture"
             | "dshow_input"

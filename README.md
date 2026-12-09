@@ -53,7 +53,7 @@ crates/
 ├── robs-audio      # 6-track planar f32 mixer, Catmull-Rom resampler, Cubic/IEC/Log faders, 5x true-peak meter, 9 DSP filters
 ├── robs-gpu        # wgpu 30 + WGSL compositor, 7 blend modes, 5 scalers, 10 video filters + 3D LUTs, 7 transitions
 ├── robs-sources    # Built-in sources: Color, Image (w/ animated GIF & hot-reload), Slideshow, Text, Test Pattern, Media
-├── robs-capture    # Cross-platform capture traits, OBS window priority matching, Synthetic + Windows GDI/PrintWindow/cpal
+├── robs-capture    # Cross-platform capture traits, OBS window matching, Windows (WGC/GDI/WASAPI), Linux (X11/Wayland Portal/V4L2/PipeWire/Pulse), macOS (ScreenCaptureKit/AVFoundation/CoreAudio), & Synthetic
 ├── robs-media      # PacketInterleaver, Hybrid MP4/MOV & FLV muxers, pure-Rust RTMP (drop/DBR/reconnect), Replay Buffer, Services
 ├── robs-websocket  # Full OBS WebSocket v5 server (SHA-256 auth, 54 requests, batches, live events)
 ├── robs-migrate    # Non-destructive 1:1 legacy OBS Studio auto-detector & config/profile/scene-collection migrator

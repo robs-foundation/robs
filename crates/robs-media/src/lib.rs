@@ -42,7 +42,7 @@ pub use crate::interleaver::PacketInterleaver;
 pub use crate::mf_recorder::{
     MfMp4Recorder, MfRecorderConfig, MfRecorderStats, format_obs_filename, rgba_to_nv12,
 };
-pub use crate::mf_replay_buffer::{MfReplayBuffer, MfReplayConfig};
+pub use crate::mf_replay_buffer::{MfReplayBuffer, MfReplayConfig, MfReplaySaveJob};
 pub use crate::mp4_mux::{
     HybridMp4Config, HybridMp4Muxer, Mp4AudioTrackConfig, Mp4FinalStats, Mp4Flavor,
     Mp4VideoTrackConfig,

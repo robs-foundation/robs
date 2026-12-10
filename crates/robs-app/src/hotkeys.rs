@@ -612,7 +612,17 @@ fn dispatch_rising_action(
         HotkeyAction::SaveReplayBuffer => {
             if snap.was_replay && runtime.engine.read().replay_buffer_active {
                 match runtime.save_replay_buffer() {
-                    Ok(path) => ui_state.set_status(format!("Replay saved: {}", path.display())),
+                    Ok(path) => {
+                        let fname = path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("replay.mp4");
+                        if runtime.is_finalizing_recording() {
+                            ui_state.set_status(format!("Saving replay clip: {fname}..."));
+                        } else {
+                            ui_state.set_status(format!("Replay saved: {}", path.display()));
+                        }
+                    }
                     Err(err) => ui_state.set_status(format!("Failed to save replay: {err}")),
                 }
             }

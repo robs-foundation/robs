@@ -336,7 +336,17 @@ pub fn render(ui: &mut egui::Ui, runtime: &mut StudioRuntime, ui_state: &mut UiS
                             {
                                 match runtime.save_replay_buffer() {
                                     Ok(path) => {
-                                        ui_state.set_status(if lang.is_zh() {
+                                        let fname = path
+                                            .file_name()
+                                            .and_then(|n| n.to_str())
+                                            .unwrap_or("replay.mp4");
+                                        ui_state.set_status(if runtime.is_finalizing_recording() {
+                                            if lang.is_zh() {
+                                                format!("正在后台保存回放：{fname}...")
+                                            } else {
+                                                format!("Saving replay clip: {fname}...")
+                                            }
+                                        } else if lang.is_zh() {
                                             format!("已保存回放：{}", path.display())
                                         } else {
                                             format!("Saved replay: {}", path.display())

@@ -41,7 +41,7 @@ use robs_media::{
     AudioCodec, AudioEncoder, AudioEncoderConfig, BYTES_PER_TARGET_MB, ClipCompressionConfig,
     ClipCompressorJob, ClipFpsCap, ClipResolutionCap, EncoderPacket, FfmpegH264Encoder,
     HybridMp4Config, HybridMp4Muxer, MfMp4Recorder, MfRecorderConfig, MfReplayBuffer,
-    MfReplayConfig, MjpegVideoEncoder, MonotonicTimer, Mp4AudioTrackConfig, Mp4Flavor,
+    MfReplayConfig, MfReplaySaveJob, MjpegVideoEncoder, MonotonicTimer, Mp4AudioTrackConfig, Mp4Flavor,
     Mp4VideoTrackConfig, NalPriority, PacketKind, PcmS16AudioEncoder, RecordingSession,
     ReplayBuffer, ReplayBufferConfig, ServiceRegistry, SyntheticH264Encoder, VideoCodec,
     VideoEncoder, VideoEncoderConfig, default_compressed_clip_path, format_obs_filename,
@@ -470,6 +470,15 @@ struct FinalizingRecording {
     worker: Option<JoinHandle<()>>,
 }
 
+/// Tracks an in-flight background Replay Buffer clip stitch/save so clipping never freezes
+/// the UI, preview, or capture threads.
+struct SavingReplayClip {
+    output_path: PathBuf,
+    auto_compress: bool,
+    target_mb: u32,
+    job: MfReplaySaveJob,
+}
+
 /// Live Studio runtime coordinating the engine, GPU compositor, audio mixer,
 /// capture sessions, encoders, Hybrid MP4 recorder, replay buffer, telemetry,
 /// persistence, OBS migration, and embedded WebSocket v5 server.
@@ -524,6 +533,7 @@ pub struct StudioRuntime {
     mf_recorder: Option<MfMp4Recorder>,
     mf_output_path: Option<PathBuf>,
     mf_finalizers: Vec<FinalizingRecording>,
+    replay_savers: Vec<SavingReplayClip>,
     auto_compress_jobs: Vec<ClipCompressorJob>,
     finalized_status_queue: Vec<String>,
     mf_video_fps: u32,
@@ -684,6 +694,7 @@ impl StudioRuntime {
             mf_recorder: None,
             mf_output_path: None,
             mf_finalizers: Vec::new(),
+            replay_savers: Vec::new(),
             auto_compress_jobs: Vec::new(),
             finalized_status_queue: Vec::new(),
             mf_video_fps: 60,
@@ -2339,7 +2350,7 @@ impl StudioRuntime {
     /// background MP4 `moov` atom finalization without blocking the UI.
     #[must_use]
     pub fn is_finalizing_recording(&self) -> bool {
-        !self.mf_finalizers.is_empty()
+        !self.mf_finalizers.is_empty() || !self.replay_savers.is_empty()
     }
 
     /// Takes the next status toast emitted by a completed background recording finalizer, if any.
@@ -2377,6 +2388,24 @@ impl StudioRuntime {
                 }
             }
             self.mf_finalizers = still_running;
+        }
+
+        if !self.replay_savers.is_empty() {
+            let savers = std::mem::take(&mut self.replay_savers);
+            let mut still_saving = Vec::new();
+            for mut saver in savers {
+                if let Some(res) = saver.job.try_take_result() {
+                    self.handle_replay_save_result(
+                        saver.output_path,
+                        saver.auto_compress,
+                        saver.target_mb,
+                        res,
+                    );
+                } else {
+                    still_saving.push(saver);
+                }
+            }
+            self.replay_savers = still_saving;
         }
 
         if !self.auto_compress_jobs.is_empty() {
@@ -2429,6 +2458,81 @@ impl StudioRuntime {
             }
             if let Some(handle) = fin.worker.take() {
                 let _ = handle.join();
+            }
+        }
+        let savers = std::mem::take(&mut self.replay_savers);
+        for saver in savers {
+            let res = saver.job.wait();
+            self.handle_replay_save_result(
+                saver.output_path,
+                saver.auto_compress,
+                saver.target_mb,
+                res,
+            );
+        }
+    }
+
+    fn handle_replay_save_result(
+        &mut self,
+        fallback_path: PathBuf,
+        auto_compress: bool,
+        target_mb: u32,
+        result: Result<(PathBuf, u64), String>,
+    ) {
+        match result {
+            Ok((saved_path, size_bytes)) => {
+                let path_str = saved_path.display().to_string();
+                self.engine
+                    .read()
+                    .events
+                    .publish(EngineEvent::ReplayBufferSaved {
+                        saved_path: path_str.clone(),
+                    });
+                info!(path = %path_str, bytes = size_bytes, "saved replay buffer clip");
+                self.finalized_status_queue.push(format!(
+                    "Saved replay clip: {} ({:.1} MB)",
+                    saved_path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("replay.mp4"),
+                    size_bytes as f64 / (1024.0 * 1024.0)
+                ));
+
+                if auto_compress {
+                    let target_bytes =
+                        (f64::from(target_mb) * BYTES_PER_TARGET_MB).round() as u64;
+                    if size_bytes > target_bytes {
+                        let dst = default_compressed_clip_path(&saved_path, f64::from(target_mb));
+                        let cfg = ClipCompressionConfig {
+                            input_path: saved_path,
+                            output_path: dst,
+                            target_size_mb: f64::from(target_mb),
+                            resolution_cap: ClipResolutionCap::Auto,
+                            fps_cap: ClipFpsCap::Auto,
+                            force_reencode_if_already_under: false,
+                        };
+                        match ClipCompressorJob::start(cfg) {
+                            Ok(job) => {
+                                self.auto_compress_jobs.push(job);
+                                self.finalized_status_queue.push(format!(
+                                    "Auto-compressing replay clip under {target_mb} MB in background..."
+                                ));
+                            }
+                            Err(err) => {
+                                warn!(error = %err, "failed to start replay clip auto-compression");
+                            }
+                        }
+                    }
+                }
+            }
+            Err(err) => {
+                warn!(
+                    path = %fallback_path.display(),
+                    error = %err,
+                    "background replay clip save failed"
+                );
+                self.finalized_status_queue
+                    .push(format!("Failed to save replay clip: {err}"));
             }
         }
     }
@@ -3032,15 +3136,27 @@ impl StudioRuntime {
         let path = unique_output_path(&out_dir, &stem, "mp4");
 
         if let Some(mf_rep) = &mut self.mf_replay {
-            mf_rep
-                .save_to_mp4(&path)
+            // Non-blocking background save (< 1 ms on UI thread, zero UI freeze!).
+            let job = mf_rep
+                .save_to_mp4_async(&path)
                 .map_err(|e| format!("Failed to save replay clip: {e}"))?;
-        } else {
-            let mp4_cfg = self.build_mp4_config(Mp4Flavor::HybridMp4, None, None);
-            self.replay_buffer
-                .save_to_mp4(&path, mp4_cfg)
-                .map_err(|e| format!("Failed to save replay clip: {e}"))?;
+            self.replay_savers.push(SavingReplayClip {
+                output_path: path.clone(),
+                auto_compress,
+                target_mb,
+                job,
+            });
+            info!(
+                path = %path.display(),
+                "dispatched background replay buffer clip save"
+            );
+            return Ok(path);
         }
+
+        let mp4_cfg = self.build_mp4_config(Mp4Flavor::HybridMp4, None, None);
+        self.replay_buffer
+            .save_to_mp4(&path, mp4_cfg)
+            .map_err(|e| format!("Failed to save replay clip: {e}"))?;
 
         self.engine.read().events.publish(EngineEvent::ReplayBufferSaved {
             saved_path: path.display().to_string(),

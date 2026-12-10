@@ -14,7 +14,7 @@ members = [
 ]
 
 [workspace.package]
-version = "26.12.5"
+version = "26.12.6"
 edition = "2024"
 license = "GPL-2.0-or-later"
 repository = "https://github.com/robs-foundation/robs"

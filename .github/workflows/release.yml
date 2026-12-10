@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag name (e.g. v26.0.4) when triggered manually"
+        description: "Release tag name (e.g. v26.12.5) when triggered manually"
         required: false
         type: string
 
@@ -75,7 +75,7 @@ jobs:
           # Build Debian/Ubuntu .deb package
           RAW_TAG="${{ inputs.tag || github.ref_name }}"
           VERSION="${RAW_TAG#v}"
-          [[ "$VERSION" =~ ^[0-9] ]] || VERSION="26.0.4"
+          [[ "$VERSION" =~ ^[0-9] ]] || VERSION="26.12.5"
           DEB_ROOT="deb-pkg"
           mkdir -p "$DEB_ROOT/DEBIAN" "$DEB_ROOT/usr/bin" "$DEB_ROOT/usr/share/applications" "$DEB_ROOT/usr/share/icons/hicolor/scalable/apps"
           cp target/release/robs "$DEB_ROOT/usr/bin/robs"
@@ -119,7 +119,7 @@ jobs:
           # Create ROBS.app bundle and macOS .dmg disk image
           RAW_TAG="${{ inputs.tag || github.ref_name }}"
           VERSION="${RAW_TAG#v}"
-          [[ "$VERSION" =~ ^[0-9] ]] || VERSION="26.0.4"
+          [[ "$VERSION" =~ ^[0-9] ]] || VERSION="26.12.5"
           APP_DIR="dmg-root/ROBS.app"
           mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
           cp target/release/robs "$APP_DIR/Contents/MacOS/robs"

@@ -9,6 +9,9 @@
 
 use egui::{Color32, RichText, Vec2};
 use robs_core::{FilterId, FilterRecord, Settings};
+use robs_gpu::{
+    FrameBlendShape, MAX_FRAME_BLEND_FPS, frame_blend_fps_options, snap_blend_fps,
+};
 
 use crate::dialogs::properties::{ColorByteOrder, pack_color, unpack_color};
 use crate::i18n::{active_language, tr};
@@ -53,7 +56,7 @@ pub const AUDIO_FILTER_SPECS: &[BuiltinFilterSpec] = &[
     },
 ];
 
-/// All 10 built-in GPU video/effect filters supported by `robs-gpu`.
+/// All 11 built-in GPU video/effect filters supported by `robs-gpu`.
 pub const VIDEO_FILTER_SPECS: &[BuiltinFilterSpec] = &[
     BuiltinFilterSpec { type_id: "chroma_key_filter", label: "Chroma Key", is_audio: false },
     BuiltinFilterSpec { type_id: "color_key_filter", label: "Color Key", is_audio: false },
@@ -67,6 +70,11 @@ pub const VIDEO_FILTER_SPECS: &[BuiltinFilterSpec] = &[
     BuiltinFilterSpec {
         type_id: "hdr_tonemap_filter",
         label: "HDR Tone Mapping",
+        is_audio: false,
+    },
+    BuiltinFilterSpec {
+        type_id: "frame_blending_filter",
+        label: "Frame Blending",
         is_audio: false,
     },
 ];
@@ -189,6 +197,10 @@ pub fn default_filter_settings(type_id: &str) -> Settings {
             s.set_f64("hdr_input_maximum_nits", 1000.0);
             s.set_f64("sdr_output_maximum_nits", 300.0);
         }
+        "frame_blending_filter" | "hasteclip_frame_blending" => {
+            s.set_i64("blend_fps", 240);
+            s.set_i64("blend_shape", FrameBlendShape::Even.as_i64());
+        }
         _ => {}
     }
     s
@@ -220,16 +232,18 @@ pub fn render_filters_dialog(
         return;
     };
 
-    let snapshot = {
+    let (snapshot, canvas_fps) = {
         let engine = runtime.engine.read();
-        engine.get_source(source_id).map(|s| {
+        let fps = engine.profile.video.fps();
+        let snap = engine.get_source(source_id).map(|s| {
             (
                 s.name.clone(),
                 s.has_audio(),
                 s.has_video(),
                 s.filters.clone(),
             )
-        })
+        });
+        (snap, fps)
     };
 
     let Some((source_name, has_audio, has_video, filters)) = snapshot else {
@@ -380,6 +394,7 @@ pub fn render_filters_dialog(
                                     &filter.type_id,
                                     &mut edited_settings,
                                     fid,
+                                    canvas_fps,
                                 ) {
                                     dirty = true;
                                 }
@@ -636,6 +651,7 @@ fn render_filter_params(
     type_id: &str,
     s: &mut Settings,
     fid: FilterId,
+    canvas_fps: f64,
 ) -> bool {
     let lang = active_language(ui.ctx());
     let mut changed = false;
@@ -907,6 +923,98 @@ fn render_filter_params(
                 " nits",
             );
         }
+        "frame_blending_filter" | "hasteclip_frame_blending" => {
+            let options = frame_blend_fps_options(canvas_fps);
+            let raw_fps = if s.contains_key("blend_fps") {
+                s.get_i64("blend_fps")
+            } else {
+                240
+            };
+            let snapped = snap_blend_fps(raw_fps, canvas_fps);
+            let mut shape = FrameBlendShape::from_i64(s.get_i64("blend_shape"));
+
+            ui.horizontal(|ui| {
+                ui.label(tr(lang, "Frame blending:"));
+                if options.is_empty() {
+                    ui.label(
+                        RichText::new(format!(
+                            "Canvas FPS ({canvas_fps:.0}) is too high to blend (max {MAX_FRAME_BLEND_FPS} fps)."
+                        ))
+                        .color(TEXT_MUTED),
+                    );
+                } else {
+                    let (cur_fps, cur_mult) = snapped.unwrap_or(options[0]);
+                    egui::ComboBox::from_id_salt(("frame_blend_fps", fid))
+                        .selected_text(format!("{cur_fps} fps ({cur_mult}x)"))
+                        .show_ui(ui, |ui| {
+                            for &(fps, mult) in &options {
+                                let label = format!("{fps} fps ({mult}x)");
+                                if ui.selectable_label(cur_fps == fps, label).clicked() {
+                                    s.set_i64("blend_fps", i64::from(fps));
+                                    changed = true;
+                                }
+                            }
+                        });
+                }
+            });
+            ui.label(
+                RichText::new(
+                    "Captures multiple sub-frames per output frame and averages them in linear light for smooth motion blur (whole multiples of canvas FPS).",
+                )
+                .small()
+                .color(TEXT_MUTED),
+            );
+            ui.add_space(6.0);
+
+            ui.horizontal(|ui| {
+                ui.label(tr(lang, "Blend:"));
+                let shape_lbl = match shape {
+                    FrameBlendShape::Even => "Even",
+                    FrameBlendShape::Soft => "Soft",
+                };
+                egui::ComboBox::from_id_salt(("frame_blend_shape", fid))
+                    .selected_text(shape_lbl)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_value(&mut shape, FrameBlendShape::Even, "Even")
+                            .changed()
+                            || ui
+                                .selectable_value(&mut shape, FrameBlendShape::Soft, "Soft")
+                                .changed()
+                        {
+                            s.set_i64("blend_shape", shape.as_i64());
+                            changed = true;
+                        }
+                    });
+            });
+            ui.label(
+                RichText::new(match shape {
+                    FrameBlendShape::Even => {
+                        "Even: all sub-frames in each frame are weighed equally — crisp shutter window with no bleed between frames."
+                    }
+                    FrameBlendShape::Soft => {
+                        "Soft: middle of each frame counts most, fading smoothly into adjacent frames for softer motion handoff."
+                    }
+                })
+                .small()
+                .color(TEXT_MUTED),
+            );
+            if let Some((fps, mult)) = snapped {
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(format!(
+                        "Active: blending {mult} pictures a frame ({fps} fps -> {canvas_fps:.0} fps, {}).",
+                        if shape == FrameBlendShape::Soft {
+                            "Soft"
+                        } else {
+                            "Even"
+                        }
+                    ))
+                    .small()
+                    .color(GREEN),
+                );
+            }
+        }
         _ => {
             ui.label(
                 RichText::new(if lang.is_zh() {
@@ -1156,7 +1264,7 @@ mod tests {
     #[test]
     fn audio_and_video_filter_catalogs_cover_all_builtin_filters() {
         assert_eq!(AUDIO_FILTER_SPECS.len(), 9);
-        assert_eq!(VIDEO_FILTER_SPECS.len(), 10);
+        assert_eq!(VIDEO_FILTER_SPECS.len(), 11);
         assert!(AUDIO_FILTER_SPECS.iter().all(|s| s.is_audio));
         assert!(VIDEO_FILTER_SPECS.iter().all(|s| !s.is_audio));
 

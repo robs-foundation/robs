@@ -259,8 +259,22 @@ impl TrackState {
         self.last_dts_ticks = Some(dts_ticks);
 
         let is_keyframe = if self.is_video() { pkt.keyframe } else { true };
+        let is_avc_or_hevc = matches!(
+            self.media,
+            TrackMediaConfig::Video(ref v)
+                if matches!(v.codec, VideoCodec::H264 | VideoCodec::Hevc)
+        );
+        let sample_data = if is_avc_or_hevc {
+            if let Some(converted) = crate::packet::ensure_avcc(&pkt.data) {
+                Arc::from(converted)
+            } else {
+                Arc::clone(&pkt.data)
+            }
+        } else {
+            Arc::clone(&pkt.data)
+        };
         self.pending.push(PendingSample {
-            data: Arc::clone(&pkt.data),
+            data: sample_data,
             cts_ticks,
             duration_ticks: self.last_delta_ticks,
             keyframe: is_keyframe,
@@ -1164,12 +1178,13 @@ fn write_video_sample_entry(out: &mut Vec<u8>, v: &Mp4VideoTrackConfig) {
     });
 }
 
-/// Writes an ISO/IEC 14496-12 AudioSampleEntry (`mp4a`, `Opus`, `lpcm`).
+/// Writes an ISO/IEC 14496-12 AudioSampleEntry (`mp4a`, `Opus`, `sowt`, `lpcm`).
 fn write_audio_sample_entry(out: &mut Vec<u8>, a: &Mp4AudioTrackConfig) {
     let fourcc: &[u8; 4] = match a.codec {
         AudioCodec::Aac => b"mp4a",
         AudioCodec::Opus => b"Opus",
-        AudioCodec::PcmF32 | AudioCodec::PcmS16 => b"lpcm",
+        AudioCodec::PcmS16 => b"sowt",
+        AudioCodec::PcmF32 => b"lpcm",
     };
     let sample_size: u16 = match a.codec {
         AudioCodec::PcmF32 => 32,

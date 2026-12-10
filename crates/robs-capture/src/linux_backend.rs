@@ -164,6 +164,13 @@ impl CaptureBackend for LinuxCaptureBackend {
 
         // Explicit X11 request: always use X11 even under XWayland if the user explicitly picked it.
         if raw_id.starts_with(X11_DISPLAY_PREFIX) || raw_id == X11_ROOT_DISPLAY_ID {
+            if is_wayland_session() {
+                warn!(
+                    target_id = %raw_id,
+                    "opening X11 display capture inside a Wayland session; native Wayland windows \
+                     will appear black on XWayland root — switch source to 'wayland:portal:monitor'"
+                );
+            }
             return Ok(Box::new(X11DisplaySession::open(cfg)?));
         }
 
@@ -296,6 +303,17 @@ fn is_command_available(binary: &str) -> bool {
         }
     }
     false
+}
+
+/// Checks whether a GStreamer element (e.g. `pipewiresrc` or `y4menc`) is installed.
+fn gst_element_available(element: &str) -> bool {
+    Command::new("gst-inspect-1.0")
+        .arg(element)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 /// Runs a short helper command with stderr suppressed and returns its UTF-8 stdout on success.
@@ -1830,10 +1848,26 @@ impl WaylandPortalSession {
     fn open(kind: PortalSourceKind, capture_cursor: bool) -> CaptureResult<Self> {
         if !is_command_available("gst-launch-1.0") {
             return Err(CaptureError::Unsupported(
-                "Wayland PipeWire capture requires `gst-launch-1.0` with `pipewiresrc` \
-                 (install gstreamer1.0-tools and gstreamer1.0-pipewire)"
+                "Wayland PipeWire capture requires `gst-launch-1.0` with `pipewiresrc` and `y4menc` \
+                 (install gstreamer1.0-tools, gstreamer1.0-pipewire, and gstreamer1.0-plugins-good / gst-plugins-good)"
                     .into(),
             ));
+        }
+        if is_command_available("gst-inspect-1.0") {
+            if !gst_element_available("pipewiresrc") {
+                return Err(CaptureError::Unsupported(
+                    "Wayland PipeWire capture requires the GStreamer `pipewiresrc` element \
+                     (install gst-plugin-pipewire / gstreamer1.0-pipewire)"
+                        .into(),
+                ));
+            }
+            if !gst_element_available("y4menc") {
+                return Err(CaptureError::Unsupported(
+                    "Wayland PipeWire capture requires the GStreamer `y4menc` element \
+                     (install gst-plugins-good / gstreamer1.0-plugins-good)"
+                        .into(),
+                ));
+            }
         }
 
         let conn = DbusConnection::session().map_err(|err| {
@@ -1955,7 +1989,7 @@ impl WaylandPortalSession {
             ])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn();
 
         // Always close the parent's copy of `child_fd` right after spawn (child has its own ref).
@@ -1976,6 +2010,19 @@ impl WaylandPortalSession {
             let _ = proc.wait();
             CaptureError::Platform("gst-launch-1.0 stdout pipe missing".into())
         })?;
+        if let Some(stderr) = proc.stderr.take() {
+            let _ = thread::Builder::new()
+                .name("robs-wayland-pw-stderr".into())
+                .spawn(move || {
+                    let reader = BufReader::new(stderr);
+                    for line in reader.lines().map_while(Result::ok) {
+                        let trimmed = line.trim();
+                        if !trimmed.is_empty() {
+                            warn!(node_id, stderr = %trimmed, "gst-launch-1.0 PipeWire stderr");
+                        }
+                    }
+                });
+        }
 
         info!(
             node_id,

@@ -9,6 +9,7 @@ pub mod compositor;
 pub mod context;
 pub mod error;
 pub mod filters;
+pub mod frame_blender;
 pub mod lut;
 pub mod target;
 pub mod transitions;
@@ -22,6 +23,10 @@ pub use crate::filters::{
     HdrTonemapMode, MAX_RENDER_DELAY_MS, MaskBlendMode, RenderDelayRing, VideoFilterParams,
     VideoFilterPipeline, compute_color_correction_matrix, obs_contrast_factor, obs_gamma_exponent,
     rgb_to_rec709_cbcr,
+};
+pub use crate::frame_blender::{
+    FrameBlendShape, MAX_FRAME_BLEND_FPS, MAX_SUBFRAMES_PER_TICK, frame_blend_fps_options,
+    is_frame_blending_filter, parse_frame_blend_filter, snap_blend_fps,
 };
 pub use crate::lut::{
     Lut3D, identity_lut, load_cube_file, parse_cube_str, unpack_hald_png_512,

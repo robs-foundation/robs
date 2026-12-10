@@ -12,6 +12,7 @@ pub mod amf0;
 pub mod clip_compressor;
 pub mod encoder;
 pub mod error;
+pub mod ffmpeg_h264;
 pub mod flv_mux;
 pub mod interleaver;
 pub mod mf_recorder;
@@ -35,6 +36,7 @@ pub use crate::encoder::{
     RateControl, SyntheticH264Encoder, VideoEncoder, VideoEncoderConfig,
 };
 pub use crate::error::{MediaError, MediaResult};
+pub use crate::ffmpeg_h264::{FfmpegH264Encoder, build_avcc_record};
 pub use crate::flv_mux::{FlvMuxer, encode_audio_tag_payload, encode_video_tag_payload};
 pub use crate::interleaver::PacketInterleaver;
 pub use crate::mf_recorder::{

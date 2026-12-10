@@ -36,6 +36,9 @@ use crate::blend::{REPLACE_BLEND, blend_state_for_mode};
 use crate::context::GpuContext;
 use crate::error::{GpuError, GpuResult};
 use crate::filters::{VideoFilterParams, VideoFilterPipeline};
+use crate::frame_blender::{
+    FrameBlendPipeline, FrameBlendShape, SourceFrameBlendState, create_source_blend_state,
+};
 use crate::target::{
     AsyncBufferReadbackRing, AsyncReadbackRing, DEFAULT_TARGET_FORMAT, RenderTarget,
     readback_texture_rgba8,
@@ -208,6 +211,8 @@ pub struct SceneCompositor {
     scalers: ScalerPipelines,
     nv12_pack: Nv12PackPipeline,
     filters: VideoFilterPipeline,
+    frame_blend_pipeline: FrameBlendPipeline,
+    frame_blenders: HashMap<SourceId, SourceFrameBlendState>,
     transitions: TransitionPipeline,
     linear_sampler: wgpu::Sampler,
     nearest_sampler: wgpu::Sampler,
@@ -274,6 +279,7 @@ impl SceneCompositor {
         let scalers = Self::build_scaler_pipelines(device, format);
         let nv12_pack = Self::build_nv12_pack_pipeline(device);
         let filters = VideoFilterPipeline::new(&ctx, format);
+        let frame_blend_pipeline = FrameBlendPipeline::new(&ctx, format);
         let transitions = TransitionPipeline::new(&ctx, format);
 
         let linear_sampler = ctx.create_linear_sampler(wgpu::AddressMode::ClampToEdge);
@@ -397,6 +403,8 @@ impl SceneCompositor {
             scalers,
             nv12_pack,
             filters,
+            frame_blend_pipeline,
+            frame_blenders: HashMap::new(),
             transitions,
             linear_sampler,
             nearest_sampler,
@@ -1088,9 +1096,132 @@ impl SceneCompositor {
         Ok(())
     }
 
+    /// Blends one or more high-FPS captured sub-frames for `source_id` in physical linear
+    /// light (`Rgba16Float` accumulators) and resolves the motion-blurred frame straight into
+    /// `source_id`'s compositing texture (`Rgba8UnormSrgb`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GpuError::InvalidDimensions`] if dimensions are zero, or [`GpuError::Other`]
+    /// if a sub-frame pixel slice length does not match `width * height * 4`.
+    pub fn upload_blended_source_frames(
+        &mut self,
+        source_id: SourceId,
+        width: u32,
+        height: u32,
+        generation: u64,
+        frames: &[(bool, &[u8])],
+        shape: FrameBlendShape,
+    ) -> GpuResult<()> {
+        if width == 0 || height == 0 {
+            return Err(GpuError::InvalidDimensions(width, height));
+        }
+        if frames.is_empty() {
+            return Ok(());
+        }
+
+        // Ensure `self.sources[source_id]` exists as a RENDER_ATTACHMENT-capable target matching
+        // `width x height` and `self.format` (`Rgba8UnormSrgb`).
+        let need_new_dst = match self.sources.get(&source_id) {
+            Some(existing) => {
+                existing.width != width
+                    || existing.height != height
+                    || existing.format != self.format
+                    || !existing
+                        .texture
+                        .usage()
+                        .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+            }
+            None => true,
+        };
+        if need_new_dst {
+            let device = self.ctx.device();
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("robs-gpu-blended-source-texture"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: self.format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let linear_bg = Self::make_composite_bg(
+                device,
+                &self.composite_bgl,
+                &self.composite_uniform_buf,
+                &view,
+                &self.linear_sampler,
+            );
+            let nearest_bg = Self::make_composite_bg(
+                device,
+                &self.composite_bgl,
+                &self.composite_uniform_buf,
+                &view,
+                &self.nearest_sampler,
+            );
+            self.sources.insert(
+                source_id,
+                SourceTexture {
+                    width,
+                    height,
+                    format: self.format,
+                    force_opaque: true,
+                    texture,
+                    view,
+                    linear_bg,
+                    nearest_bg,
+                    generation,
+                },
+            );
+        }
+
+        let need_new_blender = self
+            .frame_blenders
+            .get(&source_id)
+            .is_none_or(|b| !b.matches_dims(width, height));
+        if need_new_blender {
+            let state = create_source_blend_state(
+                self.ctx.device(),
+                &self.frame_blend_pipeline,
+                width,
+                height,
+                shape,
+            );
+            self.frame_blenders.insert(source_id, state);
+        }
+
+        let dst = self
+            .sources
+            .get_mut(&source_id)
+            .ok_or_else(|| GpuError::Other("blended source destination texture missing".into()))?;
+        let blender = self
+            .frame_blenders
+            .get_mut(&source_id)
+            .ok_or_else(|| GpuError::Other("source frame blender state missing".into()))?;
+
+        blender.blend_into(&self.ctx, &self.frame_blend_pipeline, frames, shape, &dst.view)?;
+        dst.force_opaque = true;
+        dst.generation = generation;
+        Ok(())
+    }
+
+    /// Releases any GPU linear-light Frame Blending accumulators cached for `source_id`.
+    pub fn clear_frame_blender(&mut self, source_id: SourceId) {
+        self.frame_blenders.remove(&source_id);
+    }
+
     /// Releases the uploaded GPU texture for `source_id`, if present.
     pub fn remove_source_texture(&mut self, source_id: SourceId) {
         self.sources.remove(&source_id);
+        self.frame_blenders.remove(&source_id);
     }
 
     /// Renders the current Preview, Program (including any active scene transition), and

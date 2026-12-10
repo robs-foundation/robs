@@ -366,6 +366,36 @@ pub fn annexb_to_avcc(annexb: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Converts an Annex-B H.264/HEVC payload into 4-byte length-prefixed AVCC/HVCC framing if
+/// Annex-B start codes are present; returns `None` if `data` is already valid AVCC/HVCC.
+#[must_use]
+pub fn ensure_avcc(data: &[u8]) -> Option<Vec<u8>> {
+    if data.len() >= 4
+        && data[0] == 0x00
+        && data[1] == 0x00
+        && data[2] == 0x00
+        && data[3] == 0x01
+    {
+        return Some(annexb_to_avcc(data));
+    }
+
+    // Preserve packets already in valid 4-byte length-prefixed AVCC/HVCC framing
+    // (avoiding misclassifying a 256..=511 byte AVCC NALU starting with `00 00 01 xx`).
+    if let Some(avcc_nalus) = split_length_prefixed_nalus(data)
+        && avcc_nalus
+            .iter()
+            .all(|nalu| nalu.first().is_some_and(|&h| (h & 0x80) == 0))
+    {
+        return None;
+    }
+
+    if data.len() >= 3 && data[0] == 0x00 && data[1] == 0x00 && data[2] == 0x01 {
+        return Some(annexb_to_avcc(data));
+    }
+
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

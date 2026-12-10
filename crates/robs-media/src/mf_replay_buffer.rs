@@ -791,11 +791,10 @@ mod windows_stitch {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 
-    #[cfg(windows)]
     #[test]
     fn mf_replay_buffer_records_real_colored_video_and_stitches_playable_mp4() {
         let out_dir = std::env::temp_dir().join(format!(

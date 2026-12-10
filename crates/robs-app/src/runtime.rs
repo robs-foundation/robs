@@ -2,7 +2,7 @@
 //! `robs-sources`, `robs-capture`, `robs-media`, `robs-websocket`, and `robs-migrate`
 //! into a unified desktop runtime loop for `robs-app`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -34,15 +34,17 @@ use robs_core::{
     SourceCaps, SourceId, SourceKind, SourceRecord, StudioEngine, Transform2D, load_json,
     load_toml, save_toml_atomic,
 };
-use robs_gpu::{GpuContext, SceneCompositor};
+use robs_gpu::{
+    FrameBlendShape, GpuContext, MAX_SUBFRAMES_PER_TICK, SceneCompositor, parse_frame_blend_filter,
+};
 use robs_media::{
     AudioCodec, AudioEncoder, AudioEncoderConfig, BYTES_PER_TARGET_MB, ClipCompressionConfig,
-    ClipCompressorJob, ClipFpsCap, ClipResolutionCap, EncoderPacket, HybridMp4Config,
-    HybridMp4Muxer, MfMp4Recorder, MfRecorderConfig, MfReplayBuffer, MfReplayConfig,
-    MjpegVideoEncoder, MonotonicTimer, Mp4AudioTrackConfig, Mp4Flavor, Mp4VideoTrackConfig,
-    NalPriority, PacketKind, PcmS16AudioEncoder, RecordingSession, ReplayBuffer,
-    ReplayBufferConfig, ServiceRegistry, SyntheticH264Encoder, VideoCodec, VideoEncoder,
-    VideoEncoderConfig, default_compressed_clip_path, format_obs_filename,
+    ClipCompressorJob, ClipFpsCap, ClipResolutionCap, EncoderPacket, FfmpegH264Encoder,
+    HybridMp4Config, HybridMp4Muxer, MfMp4Recorder, MfRecorderConfig, MfReplayBuffer,
+    MfReplayConfig, MjpegVideoEncoder, MonotonicTimer, Mp4AudioTrackConfig, Mp4Flavor,
+    Mp4VideoTrackConfig, NalPriority, PacketKind, PcmS16AudioEncoder, RecordingSession,
+    ReplayBuffer, ReplayBufferConfig, ServiceRegistry, SyntheticH264Encoder, VideoCodec,
+    VideoEncoder, VideoEncoderConfig, default_compressed_clip_path, format_obs_filename,
 };
 use robs_migrate::{
     MigrationOptions, MigrationReport, ObsMigrator, default_robs_config_dir,
@@ -87,6 +89,8 @@ struct CapturedFrameBuffer {
 /// sustain 240+ FPS capture with zero per-frame 8 MB heap/VM allocations and zero CPU BGRA->RGBA swizzle.
 struct AsyncVideoCapture {
     latest_frame: Arc<Mutex<Option<CapturedFrameBuffer>>>,
+    blend_queue: Arc<Mutex<VecDeque<CapturedFrameBuffer>>>,
+    blend_fps: Arc<std::sync::atomic::AtomicU32>,
     recycle_pool: Arc<Mutex<Vec<Vec<u8>>>>,
     active: Arc<(Mutex<bool>, Condvar)>,
     stop: Arc<AtomicBool>,
@@ -95,14 +99,18 @@ struct AsyncVideoCapture {
 
 impl AsyncVideoCapture {
     /// Spawns a background thread (`"robs-capture-worker"`) owning `session`, paced cleanly to
-    /// `target_period_ns` so capture never wastes 300 Hz GPU/PCIe bandwidth on a 60/165 FPS canvas.
+    /// `target_period_ns` (or faster when per-source Frame Blending is active).
     fn new(mut session: Box<dyn VideoCaptureSession>, target_period_ns: Arc<AtomicU64>) -> Self {
         let latest_frame = Arc::new(Mutex::new(None));
-        let recycle_pool: Arc<Mutex<Vec<Vec<u8>>>> = Arc::new(Mutex::new(Vec::with_capacity(4)));
+        let blend_queue = Arc::new(Mutex::new(VecDeque::with_capacity(MAX_SUBFRAMES_PER_TICK)));
+        let blend_fps = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let recycle_pool: Arc<Mutex<Vec<Vec<u8>>>> = Arc::new(Mutex::new(Vec::with_capacity(16)));
         let active = Arc::new((Mutex::new(false), Condvar::new()));
         let stop = Arc::new(AtomicBool::new(false));
 
         let latest_clone = Arc::clone(&latest_frame);
+        let queue_clone = Arc::clone(&blend_queue);
+        let blend_fps_clone = Arc::clone(&blend_fps);
         let recycle_clone = Arc::clone(&recycle_pool);
         let active_clone = Arc::clone(&active);
         let period_clone = target_period_ns;
@@ -125,10 +133,18 @@ impl AsyncVideoCapture {
                         break;
                     }
 
-                    // Pace capture cleanly across ALL target FPS (including 144/240 FPS) so an
-                    // uncapped 500-1000 FPS game window never wastes GB/s of GPU->CPU staging
-                    // copies only to overwrite unconsumed frames before the compositor reads them.
-                    let period_ns = period_clone.load(Ordering::Relaxed).clamp(2_000_000, 250_000_000);
+                    // Pace capture cleanly across ALL target FPS (including 144/240/480 FPS when
+                    // Frame Blending is active) without wasting GB/s on unconsumed frames.
+                    let global_period_ns =
+                        period_clone.load(Ordering::Relaxed).clamp(2_000_000, 250_000_000);
+                    let target_blend_fps = blend_fps_clone.load(Ordering::Relaxed);
+                    let period_ns = if target_blend_fps > 0 {
+                        let blend_period = (1_000_000_000u64 / u64::from(target_blend_fps))
+                            .clamp(1_500_000, 250_000_000);
+                        global_period_ns.min(blend_period)
+                    } else {
+                        global_period_ns
+                    };
                     let min_gap = Duration::from_nanos((period_ns * 80) / 100);
                     let elapsed = last_grab.elapsed();
                     if elapsed < min_gap {
@@ -162,21 +178,39 @@ impl AsyncVideoCapture {
                             };
                             if data.len() == expected {
                                 got_frame = true;
-                                let prev = {
-                                    let mut slot = latest_clone.lock();
-                                    slot.replace(CapturedFrameBuffer {
-                                        width,
-                                        height,
-                                        is_bgra,
-                                        data,
-                                    })
+                                let frame = CapturedFrameBuffer {
+                                    width,
+                                    height,
+                                    is_bgra,
+                                    data,
                                 };
-                                // Recycle any overwritten unconsumed frame buffer immediately so
-                                // we never hit `VirtualAlloc`/`VirtualFree` under 240+ FPS load.
-                                if let Some(old) = prev {
-                                    let mut pool = recycle_clone.lock();
-                                    if pool.len() < 4 {
-                                        pool.push(old.data);
+                                if target_blend_fps > 0 {
+                                    let evicted = {
+                                        let mut q = queue_clone.lock();
+                                        let old = if q.len() >= MAX_SUBFRAMES_PER_TICK {
+                                            q.pop_front()
+                                        } else {
+                                            None
+                                        };
+                                        q.push_back(frame);
+                                        old
+                                    };
+                                    if let Some(old) = evicted {
+                                        let mut pool = recycle_clone.lock();
+                                        if pool.len() < 16 {
+                                            pool.push(old.data);
+                                        }
+                                    }
+                                } else {
+                                    let prev = {
+                                        let mut slot = latest_clone.lock();
+                                        slot.replace(frame)
+                                    };
+                                    if let Some(old) = prev {
+                                        let mut pool = recycle_clone.lock();
+                                        if pool.len() < 4 {
+                                            pool.push(old.data);
+                                        }
                                     }
                                 }
                             }
@@ -185,9 +219,12 @@ impl AsyncVideoCapture {
                     }
 
                     if !stop_clone.load(Ordering::SeqCst) && !got_frame {
-                        // Event-driven wait (WGC `FrameArrived` wakes in <0.05 ms when a frame
-                        // is presented; polling backends sleep briefly at ~0% CPU when idle).
-                        let _ = session.wait_for_frame(CAPTURE_WAIT_IDLE_INTERVAL);
+                        let wait_dur = if target_blend_fps > 0 {
+                            Duration::from_millis(2)
+                        } else {
+                            CAPTURE_WAIT_IDLE_INTERVAL
+                        };
+                        let _ = session.wait_for_frame(wait_dur);
                     }
                 }
             });
@@ -202,10 +239,27 @@ impl AsyncVideoCapture {
 
         Self {
             latest_frame,
+            blend_queue,
+            blend_fps,
             recycle_pool,
             active,
             stop,
             worker,
+        }
+    }
+
+    /// Configures per-source Frame Blending sub-frame capture rate (`0` disables blending).
+    fn set_blend_fps(&self, fps: u32) {
+        let prev = self.blend_fps.swap(fps, Ordering::Relaxed);
+        if prev > 0 && fps == 0 {
+            if let Some(mut q) = self.blend_queue.try_lock() {
+                let mut pool = self.recycle_pool.lock();
+                for old in q.drain(..) {
+                    if pool.len() < 4 {
+                        pool.push(old.data);
+                    }
+                }
+            }
         }
     }
 
@@ -226,10 +280,22 @@ impl AsyncVideoCapture {
         self.latest_frame.try_lock()?.take()
     }
 
+    /// Non-blocking drain of all queued high-FPS sub-frames for Frame Blending.
+    fn try_drain_frames(&self, out: &mut Vec<CapturedFrameBuffer>) {
+        if let Some(mut q) = self.blend_queue.try_lock() {
+            out.extend(q.drain(..));
+        }
+    }
+
     /// Returns a consumed frame's pixel buffer back to the capture worker for zero-alloc reuse.
     fn recycle_buffer(&self, buf: Vec<u8>) {
+        let cap = if self.blend_fps.load(Ordering::Relaxed) > 0 {
+            16
+        } else {
+            4
+        };
         if let Some(mut pool) = self.recycle_pool.try_lock() {
-            if pool.len() < 4 {
+            if pool.len() < cap {
                 pool.push(buf);
             }
         }
@@ -327,7 +393,9 @@ impl Drop for AsyncSysinfoMonitor {
 
 /// Active video encoder backend used for local recording and the replay buffer.
 enum ActiveVideoEncoder {
-    /// Fast pure-Rust H.264 Annex-B encoder with valid `avcC` extradata.
+    /// Real cross-platform H.264 encoder powered by `ffmpeg` (`libx264`).
+    FfmpegH264(FfmpegH264Encoder),
+    /// Fast pure-Rust synthetic H.264 fallback when `ffmpeg` / `libx264` is unavailable.
     SyntheticH264(SyntheticH264Encoder),
     /// Real RGBA-to-JPEG Motion JPEG encoder.
     Mjpeg(MjpegVideoEncoder),
@@ -336,6 +404,7 @@ enum ActiveVideoEncoder {
 impl ActiveVideoEncoder {
     fn codec(&self) -> VideoCodec {
         match self {
+            Self::FfmpegH264(enc) => enc.codec(),
             Self::SyntheticH264(enc) => enc.codec(),
             Self::Mjpeg(enc) => enc.codec(),
         }
@@ -343,6 +412,7 @@ impl ActiveVideoEncoder {
 
     fn config(&self) -> &VideoEncoderConfig {
         match self {
+            Self::FfmpegH264(enc) => enc.config(),
             Self::SyntheticH264(enc) => enc.config(),
             Self::Mjpeg(enc) => enc.config(),
         }
@@ -350,6 +420,7 @@ impl ActiveVideoEncoder {
 
     fn mp4_extra_data(&self) -> Vec<u8> {
         match self {
+            Self::FfmpegH264(enc) => enc.avcc_extradata(),
             Self::SyntheticH264(enc) => enc.avcc_extradata(),
             Self::Mjpeg(_) => Vec::new(),
         }
@@ -362,6 +433,7 @@ impl ActiveVideoEncoder {
         timestamp_usec: i64,
     ) -> robs_media::MediaResult<Vec<robs_media::EncoderPacket>> {
         match self {
+            Self::FfmpegH264(enc) => enc.encode_rgba(rgba, pts, timestamp_usec),
             Self::SyntheticH264(enc) => enc.encode_rgba(rgba, pts, timestamp_usec),
             Self::Mjpeg(enc) => enc.encode_rgba(rgba, pts, timestamp_usec),
         }
@@ -369,6 +441,7 @@ impl ActiveVideoEncoder {
 
     fn flush(&mut self) -> robs_media::MediaResult<Vec<robs_media::EncoderPacket>> {
         match self {
+            Self::FfmpegH264(enc) => enc.flush(),
             Self::SyntheticH264(enc) => enc.flush(),
             Self::Mjpeg(enc) => enc.flush(),
         }
@@ -897,11 +970,75 @@ impl StudioRuntime {
             }
         }
 
+        // Check which active video capture sources have an enabled Frame Blending filter.
+        let mut active_blend_configs: Vec<(SourceId, u32, FrameBlendShape)> = Vec::new();
+        if capture_needed && !self.video_captures.is_empty() {
+            let eng = self.engine.read();
+            for &id in self.video_captures.keys() {
+                if !active_video_sources.contains(&id) {
+                    continue;
+                }
+                if let Some(rec) = eng.get_source(id) {
+                    for f in &rec.filters {
+                        if f.enabled
+                            && !f.is_audio
+                            && let Some((fps, shape)) =
+                                parse_frame_blend_filter(&f.type_id, &f.settings, canvas_fps)
+                        {
+                            active_blend_configs.push((id, fps, shape));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut drained_subframes: Vec<CapturedFrameBuffer> = Vec::new();
         for (&id, capture) in &self.video_captures {
             let is_active = capture_needed && active_video_sources.contains(&id);
             capture.set_active(is_active);
             if !is_active {
                 continue;
+            }
+            if let Some(&(_, blend_fps, blend_shape)) =
+                active_blend_configs.iter().find(|&&(sid, _, _)| sid == id)
+            {
+                capture.set_blend_fps(blend_fps);
+                drained_subframes.clear();
+                capture.try_drain_frames(&mut drained_subframes);
+                if let Some(last) = drained_subframes.last() {
+                    let (w, h) = (last.width, last.height);
+                    any_video_updated = true;
+                    self.dim_updates_scratch.push((id, w, h));
+                    let gen_slot = self.video_capture_gen.entry(id).or_insert(0);
+                    *gen_slot = gen_slot.wrapping_add(1).max(1);
+                    if let Some(compositor) = &mut self.compositor {
+                        let refs: Vec<(bool, &[u8])> = drained_subframes
+                            .iter()
+                            .filter(|f| f.width == w && f.height == h)
+                            .map(|f| (f.is_bgra, f.data.as_slice()))
+                            .collect();
+                        if let Err(err) = compositor.upload_blended_source_frames(
+                            id,
+                            w,
+                            h,
+                            *gen_slot,
+                            &refs,
+                            blend_shape,
+                        ) {
+                            debug!(?id, error = %err, "frame blending GPU upload skipped");
+                        }
+                    }
+                    for f in drained_subframes.drain(..) {
+                        capture.recycle_buffer(f.data);
+                    }
+                }
+                continue;
+            }
+
+            capture.set_blend_fps(0);
+            if let Some(compositor) = &mut self.compositor {
+                compositor.clear_frame_blender(id);
             }
             if let Some(frame) = capture.try_take_frame() {
                 any_video_updated = true;
@@ -4874,9 +5011,26 @@ impl StudioRuntime {
                     .ok()
                     .map(ActiveVideoEncoder::Mjpeg)
             } else {
-                SyntheticH264Encoder::new(vcfg)
-                    .ok()
-                    .map(ActiveVideoEncoder::SyntheticH264)
+                match FfmpegH264Encoder::new(vcfg.clone()) {
+                    Ok(enc) => {
+                        info!(
+                            width = vcfg.width,
+                            height = vcfg.height,
+                            bitrate_kbps = vcfg.bitrate_kbps,
+                            "initialized ffmpeg libx264 video encoder"
+                        );
+                        Some(ActiveVideoEncoder::FfmpegH264(enc))
+                    }
+                    Err(err) => {
+                        warn!(
+                            error = %err,
+                            "ffmpeg libx264 unavailable; falling back to synthetic H.264 encoder"
+                        );
+                        SyntheticH264Encoder::new(vcfg)
+                            .ok()
+                            .map(ActiveVideoEncoder::SyntheticH264)
+                    }
+                }
             };
             self.video_frame_pts = 0;
         }
@@ -4911,18 +5065,14 @@ impl StudioRuntime {
             .saturating_mul(cfg.height as usize)
             .saturating_mul(4);
 
-        let is_mjpeg = matches!(video_enc, ActiveVideoEncoder::Mjpeg(_));
-        let readback_buf = if is_mjpeg {
-            self.compositor
-                .as_ref()
-                .and_then(|c| c.readback_output_rgba().ok())
-                .filter(|(w, h, bytes)| {
-                    *w == cfg.width && *h == cfg.height && bytes.len() == expected_bytes
-                })
-                .map(|(_, _, bytes)| bytes)
-        } else {
-            None
-        };
+        let readback_buf = self
+            .compositor
+            .as_ref()
+            .and_then(|c| c.readback_output_rgba().ok())
+            .filter(|(w, h, bytes)| {
+                *w == cfg.width && *h == cfg.height && bytes.len() == expected_bytes
+            })
+            .map(|(_, _, bytes)| bytes);
 
         let pts = self.video_frame_pts;
         self.video_frame_pts = self.video_frame_pts.saturating_add(1);
@@ -4935,6 +5085,14 @@ impl StudioRuntime {
                 .as_mut()
                 .and_then(|enc| enc.encode_rgba(gpu_rgba, pts, ts_usec).ok())
         } else {
+            if self.compositor.is_some() && (pts == 0 || pts % 300 == 0) {
+                warn!(
+                    pts,
+                    width = cfg.width,
+                    height = cfg.height,
+                    "GPU compositor readback unavailable; encoding fallback scratch frame"
+                );
+            }
             if self.encode_rgba_scratch.len() != expected_bytes {
                 self.encode_rgba_scratch.resize(expected_bytes, 0);
             }

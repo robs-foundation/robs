@@ -3037,6 +3037,19 @@ impl StudioRuntime {
             self.replay_buffer_bytes = 0;
 
             let mut started_hw_replay = false;
+            let has_active_recording =
+                self.mf_recorder.is_some() || self.recording_session.is_some();
+            if !has_active_recording {
+                // Drain any stale pre-replay audio ring backlog so desktop/game audio and mic
+                // both start cleanly aligned at t = 0.000s inside the Replay Buffer.
+                for session in self.audio_captures.values_mut() {
+                    self.capture_chunks_scratch.clear();
+                    let _ = session.drain_chunks(&mut self.capture_chunks_scratch);
+                    self.capture_chunks_scratch.clear();
+                }
+                self.audio_mixer.clear_buffered_audio();
+                self.audio_tick_accum_sec = 0.0;
+            }
             if let Some(mf_cfg) = mf_cfg_opt {
                 match MfReplayBuffer::start(MfReplayConfig {
                     recorder: mf_cfg,

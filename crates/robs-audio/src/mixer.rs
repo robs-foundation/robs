@@ -43,6 +43,15 @@ const MAX_RING_DURATION_SEC: usize = 2;
 /// Minimum ring-buffer capacity in sample frames regardless of sample rate.
 const MIN_RING_FRAMES: usize = AUDIO_FRAME_SIZE * 8;
 
+/// Maximum extra buffered latency (above any configured positive `sync_offset_ms`)
+/// retained after a [`AudioMixer::mix_tick`] drain before trimming stale backlog
+/// (`4 * 1024 ≈ 85 ms` at 48 kHz).
+const LIVE_LATENCY_CAP_FRAMES: usize = AUDIO_FRAME_SIZE * 4;
+
+/// Target retained jitter cushion (above any configured positive `sync_offset_ms`)
+/// when trimming stale backlog (`2 * 1024 ≈ 42 ms` at 48 kHz).
+const LIVE_LATENCY_TARGET_FRAMES: usize = AUDIO_FRAME_SIZE * 2;
+
 /// Per-source mixing, routing, synchronization, monitoring, and gating configuration.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SourceMixerConfig {
@@ -159,6 +168,58 @@ impl PlanarRingBuffer {
             plane.clear();
         }
         self.expected_ts_ns = None;
+        self.primed_sync_offset_ms = 0;
+    }
+
+    /// Called by [`AudioMixer::mix_tick`] when this ring had zero buffered frames
+    /// for an entire mixing quantum (meaning `mix_tick` already emitted silence).
+    ///
+    /// Windows WASAPI desktop and per-process loopback streams stop delivering
+    /// packets during quiet periods. Clearing `expected_ts_ns` lets the next real
+    /// audio packet re-anchor cleanly instead of triggering duplicate
+    /// `push_silence(gap_frames)` injection that would permanently delay game audio
+    /// relative to continuously-streaming microphone inputs.
+    fn on_empty_tick(&mut self) {
+        self.expected_ts_ns = None;
+        self.primed_sync_offset_ms = 0;
+    }
+
+    /// Advances `expected_ts_ns` by the duration of `missing_frames` of silence
+    /// emitted when [`AudioMixer::mix_tick`] partially drained this ring.
+    fn account_for_underrun(&mut self, missing_frames: usize) {
+        if missing_frames == 0 {
+            return;
+        }
+        if let Some(expected) = self.expected_ts_ns {
+            let missing_ns = i128::from(audio_frames_to_ns(self.sample_rate, missing_frames));
+            self.expected_ts_ns = Some(expected + missing_ns);
+        }
+    }
+
+    /// Bounds steady-state ring latency after draining a mixing quantum so a
+    /// transient capture burst, startup backlog, or UI hitch cannot leave a source
+    /// permanently hundreds of milliseconds behind video or other audio channels.
+    fn trim_excess_latency(&mut self, sync_offset_ms: i64) {
+        let sync_offset_frames = if sync_offset_ms > 0 {
+            ns_to_audio_frames(
+                self.sample_rate,
+                (sync_offset_ms as u64).saturating_mul(1_000_000),
+            )
+            .min(self.max_frames / 2)
+        } else {
+            0
+        };
+        let cap = sync_offset_frames
+            .saturating_add(LIVE_LATENCY_CAP_FRAMES)
+            .min(self.max_frames);
+        let len = self.buffered_frames();
+        if len > cap {
+            let target = sync_offset_frames
+                .saturating_add(LIVE_LATENCY_TARGET_FRAMES)
+                .min(cap);
+            let drop_count = len.saturating_sub(target);
+            self.discard(drop_count);
+        }
     }
 
     fn push_silence(&mut self, count: usize) {
@@ -644,9 +705,12 @@ impl AudioMixer {
         for ch in self.channels.values_mut() {
             let gain = ch.config.effective_gain();
             let mask = ch.config.mixers_mask;
+            let sync_offset_ms = ch.config.sync_offset_ms;
 
             // Drain output ring directly into enabled tracks (or discard zero-alloc if muted/unrouted).
-            if ch.output_ring.buffered_frames() > 0 {
+            let out_avail = ch.output_ring.buffered_frames();
+            if out_avail > 0 {
+                let drained = out_avail.min(AUDIO_FRAME_SIZE);
                 if gain > 0.0 && mask != 0 && ch.config.monitoring != MonitoringType::MonitorOnly {
                     ch.output_ring
                         .drain_mix_add_tracks(AUDIO_FRAME_SIZE, gain, mask, &mut out.tracks);
@@ -654,10 +718,20 @@ impl AudioMixer {
                 } else {
                     ch.output_ring.discard(AUDIO_FRAME_SIZE);
                 }
+                if drained < AUDIO_FRAME_SIZE {
+                    ch.output_ring
+                        .account_for_underrun(AUDIO_FRAME_SIZE - drained);
+                } else {
+                    ch.output_ring.trim_excess_latency(sync_offset_ms);
+                }
+            } else {
+                ch.output_ring.on_empty_tick();
             }
 
             // Drain monitor ring directly into monitor_mix (or discard zero-alloc).
-            if ch.monitor_ring.buffered_frames() > 0 {
+            let mon_avail = ch.monitor_ring.buffered_frames();
+            if mon_avail > 0 {
+                let drained = mon_avail.min(AUDIO_FRAME_SIZE);
                 if gain > 0.0
                     && matches!(
                         ch.config.monitoring,
@@ -670,6 +744,14 @@ impl AudioMixer {
                 } else {
                     ch.monitor_ring.discard(AUDIO_FRAME_SIZE);
                 }
+                if drained < AUDIO_FRAME_SIZE {
+                    ch.monitor_ring
+                        .account_for_underrun(AUDIO_FRAME_SIZE - drained);
+                } else {
+                    ch.monitor_ring.trim_excess_latency(sync_offset_ms);
+                }
+            } else {
+                ch.monitor_ring.on_empty_tick();
             }
 
             // Advance meter decay / hold / VU integration / idle ballistics.
@@ -1073,6 +1155,137 @@ mod tests {
 
         let after_jump = mixer.mix_tick();
         assert!((after_jump.tracks[0].planes[0][0] - 0.75).abs() < 1e-5);
+    }
+
+    #[test]
+    fn wasapi_loopback_silence_gap_does_not_stack_extra_delay() {
+        let mut mixer = AudioMixer::new(AudioInfo::default());
+        let game = SourceId::new();
+        let mic = SourceId::new();
+        // Route game to track 0 and mic to track 1 so we can inspect them independently.
+        mixer.register_source(
+            game,
+            SourceMixerConfig {
+                mixers_mask: 0b0000_0001,
+                ..SourceMixerConfig::default()
+            },
+        );
+        mixer.register_source(
+            mic,
+            SourceMixerConfig {
+                mixers_mask: 0b0000_0010,
+                ..SourceMixerConfig::default()
+            },
+        );
+
+        let sr = 48_000_u32;
+        let tick_dur_ns = audio_frames_to_ns(sr, AUDIO_FRAME_SIZE);
+        let mut t = 1_000_000_000_u64;
+
+        // Initial aligned packet on both game loopback and mic.
+        mixer.push_source_audio(game, &dc_frame(0.4, sr, SpeakerLayout::Stereo, AUDIO_FRAME_SIZE, t));
+        mixer.push_source_audio(mic, &dc_frame(0.2, sr, SpeakerLayout::Stereo, AUDIO_FRAME_SIZE, t));
+        let first = mixer.mix_tick();
+        assert!((first.tracks[0].planes[0][0] - 0.4).abs() < 1e-5);
+        assert!((first.tracks[1].planes[0][0] - 0.2).abs() < 1e-5);
+
+        // Simulate two WASAPI loopback quiet gaps (500 ms then 300 ms):
+        // mic keeps streaming every quantum while game loopback delivers zero packets.
+        for gap_ticks in [24_usize, 15_usize] {
+            for _ in 0..gap_ticks {
+                t += tick_dur_ns;
+                mixer.push_source_audio(
+                    mic,
+                    &dc_frame(0.2, sr, SpeakerLayout::Stereo, AUDIO_FRAME_SIZE, t),
+                );
+                let silent_tick = mixer.mix_tick();
+                assert_eq!(silent_tick.tracks[0].planes[0][0], 0.0);
+                assert!((silent_tick.tracks[1].planes[0][0] - 0.2).abs() < 1e-5);
+            }
+
+            // Game plays a gunshot at the exact same timestamp as the mic:
+            // it must appear IMMEDIATELY on the next mix_tick with zero stacked silence!
+            t += tick_dur_ns;
+            mixer.push_source_audio(
+                game,
+                &dc_frame(0.8, sr, SpeakerLayout::Stereo, AUDIO_FRAME_SIZE, t),
+            );
+            mixer.push_source_audio(
+                mic,
+                &dc_frame(0.3, sr, SpeakerLayout::Stereo, AUDIO_FRAME_SIZE, t),
+            );
+            let resumed = mixer.mix_tick();
+            assert!(
+                (resumed.tracks[0].planes[0][0] - 0.8).abs() < 1e-5,
+                "game audio must not be delayed by silence after WASAPI loopback quiet gap, got {}",
+                resumed.tracks[0].planes[0][0]
+            );
+            assert!((resumed.tracks[1].planes[0][0] - 0.3).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn burst_backlog_trims_back_to_low_latency_while_respecting_sync_offset() {
+        let mut mixer = AudioMixer::new(AudioInfo::default());
+        let game = SourceId::new();
+        let delayed = SourceId::new();
+        mixer.register_source(
+            game,
+            SourceMixerConfig {
+                mixers_mask: 0b0000_0001,
+                sync_offset_ms: 0,
+                ..SourceMixerConfig::default()
+            },
+        );
+        mixer.register_source(
+            delayed,
+            SourceMixerConfig {
+                mixers_mask: 0b0000_0010,
+                sync_offset_ms: 250,
+                ..SourceMixerConfig::default()
+            },
+        );
+
+        let sr = 48_000_u32;
+        let tick_dur_ns = audio_frames_to_ns(sr, AUDIO_FRAME_SIZE);
+
+        // Push a 14-quantum (~300 ms) burst of stale frames followed by a fresh marker (0.9).
+        let mut t = 1_000_000_000_u64;
+        for _ in 0..14 {
+            mixer.push_source_audio(game, &dc_frame(0.1, sr, SpeakerLayout::Stereo, AUDIO_FRAME_SIZE, t));
+            t += tick_dur_ns;
+        }
+        mixer.push_source_audio(game, &dc_frame(0.9, sr, SpeakerLayout::Stereo, AUDIO_FRAME_SIZE, t));
+
+        // First mix_tick drains 1 quantum and trims excess backlog down to LIVE_LATENCY_TARGET_FRAMES (2 quanta).
+        let _ = mixer.mix_tick();
+        // Within 2 more ticks the fresh 0.9 marker must play (never 14 ticks / 300 ms late).
+        let _ = mixer.mix_tick();
+        let third = mixer.mix_tick();
+        assert!(
+            (third.tracks[0].planes[0][0] - 0.9).abs() < 1e-5,
+            "fresh audio after burst backlog should arrive within ~42 ms, got {}",
+            third.tracks[0].planes[0][0]
+        );
+
+        // Meanwhile, an explicit +250 ms sync offset (12,000 samples ≈ 11.7 ticks) must be preserved.
+        mixer.push_source_audio(
+            delayed,
+            &dc_frame(0.6, sr, SpeakerLayout::Stereo, AUDIO_FRAME_SIZE, 0),
+        );
+        for _ in 0..10 {
+            let tick = mixer.mix_tick();
+            assert_eq!(tick.tracks[1].planes[0][0], 0.0);
+        }
+        let mut saw_delayed = false;
+        for _ in 0..4 {
+            let tick = mixer.mix_tick();
+            if tick.tracks[1].planes[0].iter().any(|&s| (s - 0.6).abs() < 1e-5) {
+                saw_delayed = true;
+                break;
+            }
+        }
+        assert!(saw_delayed, "explicit +250 ms sync offset must still delay audio properly");
     }
 
     #[test]
